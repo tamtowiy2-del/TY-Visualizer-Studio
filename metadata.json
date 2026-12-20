@@ -1,0 +1,6 @@
+{
+  "name": "TY Visualizer Studio",
+  "description": "TY Visualizer Studio — studio visualisasi audio dan video profesional berbasis browser dengan Web Audio API, HTML5 Canvas, sinkronisasi lirik LRC berbasis AI, dan ekspor MP4.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

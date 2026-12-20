@@ -1,0 +1,448 @@
+import type { ThemeId, ThemeMode } from '../types/studio';
+
+export interface AppTheme {
+  id: ThemeId;
+  mode: ThemeMode;
+  name: string;
+  swatch: string;
+  vars: {
+    '--ui-bg': string;
+    '--ui-header': string;
+    '--ui-sidebar': string;
+    '--ui-tabbar': string;
+    '--ui-transport': string;
+    '--ui-surface': string;
+    '--ui-surface-hover': string;
+    '--ui-input': string;
+    '--ui-modal': string;
+    '--ui-border': string;
+    '--ui-border-strong': string;
+    '--ui-text': string;
+    '--ui-text-secondary': string;
+    '--ui-text-muted': string;
+    '--ui-accent': string;
+    '--ui-accent-hover': string;
+    '--ui-accent-fg': string;
+    '--ui-accent-soft': string;
+    '--ui-accent-text': string;
+    '--ui-accent-ring': string;
+    '--ui-slider-track': string;
+    '--ui-slider-thumb': string;
+    '--ui-scroll-thumb': string;
+    '--ui-toggle-off': string;
+  };
+}
+
+export const DARK_THEMES: AppTheme[] = [
+  {
+    id: 'dark-amber',
+    mode: 'dark',
+    name: 'Amber Obsidian',
+    swatch: '#d97706',
+    vars: {
+      '--ui-bg': '#09090b',
+      '--ui-header': '#0b0b0e',
+      '--ui-sidebar': '#0e0e12',
+      '--ui-tabbar': '#0b0b0f',
+      '--ui-transport': '#0c0c10',
+      '--ui-surface': 'rgba(24, 24, 27, 0.8)',
+      '--ui-surface-hover': 'rgba(39, 39, 42, 0.9)',
+      '--ui-input': '#18181b',
+      '--ui-modal': '#111115',
+      '--ui-border': 'rgba(255, 255, 255, 0.08)',
+      '--ui-border-strong': 'rgba(255, 255, 255, 0.16)',
+      '--ui-text': '#f4f4f5',
+      '--ui-text-secondary': '#d4d4d8',
+      '--ui-text-muted': '#a1a1aa',
+      '--ui-accent': '#d97706',
+      '--ui-accent-hover': '#f59e0b',
+      '--ui-accent-fg': '#09090b',
+      '--ui-accent-soft': 'rgba(217, 119, 6, 0.16)',
+      '--ui-accent-text': '#fde68a',
+      '--ui-accent-ring': 'rgba(245, 158, 11, 0.45)',
+      '--ui-slider-track': 'rgba(255, 255, 255, 0.14)',
+      '--ui-slider-thumb': '#fef3c7',
+      '--ui-scroll-thumb': 'rgba(161, 161, 170, 0.24)',
+      '--ui-toggle-off': '#3f3f46',
+    },
+  },
+  {
+    id: 'dark-cyan',
+    mode: 'dark',
+    name: 'Cyan Abyss',
+    swatch: '#06b6d4',
+    vars: {
+      '--ui-bg': '#060a0e',
+      '--ui-header': '#080e13',
+      '--ui-sidebar': '#0b1117',
+      '--ui-tabbar': '#080d12',
+      '--ui-transport': '#090f15',
+      '--ui-surface': 'rgba(15, 27, 38, 0.78)',
+      '--ui-surface-hover': 'rgba(24, 41, 56, 0.9)',
+      '--ui-input': '#0f1b24',
+      '--ui-modal': '#0c141c',
+      '--ui-border': 'rgba(186, 230, 253, 0.09)',
+      '--ui-border-strong': 'rgba(186, 230, 253, 0.18)',
+      '--ui-text': '#f0f9ff',
+      '--ui-text-secondary': '#cbd5e1',
+      '--ui-text-muted': '#94a3b8',
+      '--ui-accent': '#06b6d4',
+      '--ui-accent-hover': '#22d3ee',
+      '--ui-accent-fg': '#041219',
+      '--ui-accent-soft': 'rgba(6, 182, 212, 0.16)',
+      '--ui-accent-text': '#a5f3fc',
+      '--ui-accent-ring': 'rgba(34, 211, 238, 0.45)',
+      '--ui-slider-track': 'rgba(186, 230, 253, 0.16)',
+      '--ui-slider-thumb': '#cffafe',
+      '--ui-scroll-thumb': 'rgba(125, 211, 252, 0.22)',
+      '--ui-toggle-off': '#334155',
+    },
+  },
+  {
+    id: 'dark-violet',
+    mode: 'dark',
+    name: 'Violet Night',
+    swatch: '#8b5cf6',
+    vars: {
+      '--ui-bg': '#09070f',
+      '--ui-header': '#0d0a16',
+      '--ui-sidebar': '#100c1b',
+      '--ui-tabbar': '#0c0914',
+      '--ui-transport': '#0d0a16',
+      '--ui-surface': 'rgba(29, 22, 48, 0.72)',
+      '--ui-surface-hover': 'rgba(42, 33, 68, 0.88)',
+      '--ui-input': '#191328',
+      '--ui-modal': '#120e1e',
+      '--ui-border': 'rgba(221, 214, 254, 0.09)',
+      '--ui-border-strong': 'rgba(221, 214, 254, 0.18)',
+      '--ui-text': '#f5f3ff',
+      '--ui-text-secondary': '#d4d0e6',
+      '--ui-text-muted': '#a19bb8',
+      '--ui-accent': '#8b5cf6',
+      '--ui-accent-hover': '#a78bfa',
+      '--ui-accent-fg': '#09070f',
+      '--ui-accent-soft': 'rgba(139, 92, 246, 0.18)',
+      '--ui-accent-text': '#ddd6fe',
+      '--ui-accent-ring': 'rgba(167, 139, 250, 0.45)',
+      '--ui-slider-track': 'rgba(221, 214, 254, 0.16)',
+      '--ui-slider-thumb': '#ede9fe',
+      '--ui-scroll-thumb': 'rgba(167, 139, 250, 0.24)',
+      '--ui-toggle-off': '#3f3856',
+    },
+  },
+  {
+    id: 'dark-emerald',
+    mode: 'dark',
+    name: 'Emerald Slate',
+    swatch: '#10b981',
+    vars: {
+      '--ui-bg': '#070b0a',
+      '--ui-header': '#090f0d',
+      '--ui-sidebar': '#0c1310',
+      '--ui-tabbar': '#090e0c',
+      '--ui-transport': '#0a100d',
+      '--ui-surface': 'rgba(19, 32, 27, 0.78)',
+      '--ui-surface-hover': 'rgba(28, 48, 40, 0.9)',
+      '--ui-input': '#111d18',
+      '--ui-modal': '#0d1512',
+      '--ui-border': 'rgba(167, 243, 208, 0.09)',
+      '--ui-border-strong': 'rgba(167, 243, 208, 0.18)',
+      '--ui-text': '#ecfdf5',
+      '--ui-text-secondary': '#cbd5d1',
+      '--ui-text-muted': '#8ea59c',
+      '--ui-accent': '#10b981',
+      '--ui-accent-hover': '#34d399',
+      '--ui-accent-fg': '#04120c',
+      '--ui-accent-soft': 'rgba(16, 185, 129, 0.16)',
+      '--ui-accent-text': '#a7f3d0',
+      '--ui-accent-ring': 'rgba(52, 211, 153, 0.45)',
+      '--ui-slider-track': 'rgba(167, 243, 208, 0.15)',
+      '--ui-slider-thumb': '#d1fae5',
+      '--ui-scroll-thumb': 'rgba(52, 211, 153, 0.22)',
+      '--ui-toggle-off': '#2f433b',
+    },
+  },
+  {
+    id: 'dark-rose',
+    mode: 'dark',
+    name: 'Rose Velvet',
+    swatch: '#f43f5e',
+    vars: {
+      '--ui-bg': '#0c0709',
+      '--ui-header': '#11090d',
+      '--ui-sidebar': '#150b10',
+      '--ui-tabbar': '#10090c',
+      '--ui-transport': '#120a0d',
+      '--ui-surface': 'rgba(38, 20, 28, 0.75)',
+      '--ui-surface-hover': 'rgba(54, 28, 40, 0.88)',
+      '--ui-input': '#211219',
+      '--ui-modal': '#180d12',
+      '--ui-border': 'rgba(254, 205, 211, 0.09)',
+      '--ui-border-strong': 'rgba(254, 205, 211, 0.18)',
+      '--ui-text': '#fff1f2',
+      '--ui-text-secondary': '#e2ccd1',
+      '--ui-text-muted': '#b3959c',
+      '--ui-accent': '#f43f5e',
+      '--ui-accent-hover': '#fb7185',
+      '--ui-accent-fg': '#fff1f2',
+      '--ui-accent-soft': 'rgba(244, 63, 94, 0.17)',
+      '--ui-accent-text': '#fecdd3',
+      '--ui-accent-ring': 'rgba(251, 113, 133, 0.45)',
+      '--ui-slider-track': 'rgba(254, 205, 211, 0.15)',
+      '--ui-slider-thumb': '#ffe4e6',
+      '--ui-scroll-thumb': 'rgba(251, 113, 133, 0.24)',
+      '--ui-toggle-off': '#4c303a',
+    },
+  },
+  {
+    id: 'dark-blue',
+    mode: 'dark',
+    name: 'Graphite Blue',
+    swatch: '#3b82f6',
+    vars: {
+      '--ui-bg': '#070a10',
+      '--ui-header': '#090e16',
+      '--ui-sidebar': '#0c121c',
+      '--ui-tabbar': '#090d14',
+      '--ui-transport': '#0a0f18',
+      '--ui-surface': 'rgba(22, 31, 48, 0.78)',
+      '--ui-surface-hover': 'rgba(32, 46, 70, 0.9)',
+      '--ui-input': '#121a28',
+      '--ui-modal': '#0d1420',
+      '--ui-border': 'rgba(191, 219, 254, 0.09)',
+      '--ui-border-strong': 'rgba(191, 219, 254, 0.18)',
+      '--ui-text': '#eff6ff',
+      '--ui-text-secondary': '#cbd5e1',
+      '--ui-text-muted': '#94a3b8',
+      '--ui-accent': '#3b82f6',
+      '--ui-accent-hover': '#60a5fa',
+      '--ui-accent-fg': '#ffffff',
+      '--ui-accent-soft': 'rgba(59, 130, 246, 0.17)',
+      '--ui-accent-text': '#bfdbfe',
+      '--ui-accent-ring': 'rgba(96, 165, 250, 0.45)',
+      '--ui-slider-track': 'rgba(191, 219, 254, 0.15)',
+      '--ui-slider-thumb': '#dbeafe',
+      '--ui-scroll-thumb': 'rgba(96, 165, 250, 0.24)',
+      '--ui-toggle-off': '#334155',
+    },
+  },
+];
+
+export const LIGHT_THEMES: AppTheme[] = [
+  {
+    id: 'light-amber',
+    mode: 'light',
+    name: 'Ivory Amber',
+    swatch: '#d97706',
+    vars: {
+      '--ui-bg': '#f5f2ec',
+      '--ui-header': '#fbf9f5',
+      '--ui-sidebar': '#fdfcfa',
+      '--ui-tabbar': '#f4f0e8',
+      '--ui-transport': '#fbf9f5',
+      '--ui-surface': '#f0ebe1',
+      '--ui-surface-hover': '#e6dfd1',
+      '--ui-input': '#ffffff',
+      '--ui-modal': '#fdfcfa',
+      '--ui-border': 'rgba(28, 25, 23, 0.12)',
+      '--ui-border-strong': 'rgba(28, 25, 23, 0.24)',
+      '--ui-text': '#1c1917',
+      '--ui-text-secondary': '#44403c',
+      '--ui-text-muted': '#78716c',
+      '--ui-accent': '#b45309',
+      '--ui-accent-hover': '#d97706',
+      '--ui-accent-fg': '#ffffff',
+      '--ui-accent-soft': 'rgba(217, 119, 6, 0.14)',
+      '--ui-accent-text': '#92400e',
+      '--ui-accent-ring': 'rgba(180, 83, 9, 0.4)',
+      '--ui-slider-track': 'rgba(28, 25, 23, 0.16)',
+      '--ui-slider-thumb': '#ffffff',
+      '--ui-scroll-thumb': 'rgba(120, 113, 108, 0.35)',
+      '--ui-toggle-off': '#d6d3d1',
+    },
+  },
+  {
+    id: 'light-cyan',
+    mode: 'light',
+    name: 'Arctic Cyan',
+    swatch: '#0891b2',
+    vars: {
+      '--ui-bg': '#edf5f8',
+      '--ui-header': '#f7fbfd',
+      '--ui-sidebar': '#fbfdfe',
+      '--ui-tabbar': '#eaf2f6',
+      '--ui-transport': '#f7fbfd',
+      '--ui-surface': '#e3eff4',
+      '--ui-surface-hover': '#d4e6ee',
+      '--ui-input': '#ffffff',
+      '--ui-modal': '#fbfdfe',
+      '--ui-border': 'rgba(15, 23, 42, 0.11)',
+      '--ui-border-strong': 'rgba(15, 23, 42, 0.22)',
+      '--ui-text': '#0f172a',
+      '--ui-text-secondary': '#334155',
+      '--ui-text-muted': '#64748b',
+      '--ui-accent': '#0284c7',
+      '--ui-accent-hover': '#0369a1',
+      '--ui-accent-fg': '#ffffff',
+      '--ui-accent-soft': 'rgba(2, 132, 199, 0.13)',
+      '--ui-accent-text': '#0369a1',
+      '--ui-accent-ring': 'rgba(2, 132, 199, 0.38)',
+      '--ui-slider-track': 'rgba(15, 23, 42, 0.15)',
+      '--ui-slider-thumb': '#ffffff',
+      '--ui-scroll-thumb': 'rgba(100, 116, 139, 0.35)',
+      '--ui-toggle-off': '#cbd5e1',
+    },
+  },
+  {
+    id: 'light-violet',
+    mode: 'light',
+    name: 'Lavender Mist',
+    swatch: '#7c3aed',
+    vars: {
+      '--ui-bg': '#f4f1f9',
+      '--ui-header': '#faf8fd',
+      '--ui-sidebar': '#fdfcff',
+      '--ui-tabbar': '#efebf7',
+      '--ui-transport': '#faf8fd',
+      '--ui-surface': '#eae4f4',
+      '--ui-surface-hover': '#ddd4ed',
+      '--ui-input': '#ffffff',
+      '--ui-modal': '#fdfcff',
+      '--ui-border': 'rgba(30, 27, 75, 0.11)',
+      '--ui-border-strong': 'rgba(30, 27, 75, 0.22)',
+      '--ui-text': '#1e1b4b',
+      '--ui-text-secondary': '#3f3968',
+      '--ui-text-muted': '#6e688f',
+      '--ui-accent': '#7c3aed',
+      '--ui-accent-hover': '#6d28d9',
+      '--ui-accent-fg': '#ffffff',
+      '--ui-accent-soft': 'rgba(124, 58, 237, 0.13)',
+      '--ui-accent-text': '#5b21b6',
+      '--ui-accent-ring': 'rgba(124, 58, 237, 0.38)',
+      '--ui-slider-track': 'rgba(30, 27, 75, 0.15)',
+      '--ui-slider-thumb': '#ffffff',
+      '--ui-scroll-thumb': 'rgba(110, 104, 143, 0.35)',
+      '--ui-toggle-off': '#d3cde3',
+    },
+  },
+  {
+    id: 'light-emerald',
+    mode: 'light',
+    name: 'Sage Paper',
+    swatch: '#059669',
+    vars: {
+      '--ui-bg': '#eef5f1',
+      '--ui-header': '#f7fbf9',
+      '--ui-sidebar': '#fbfefd',
+      '--ui-tabbar': '#e8f1ec',
+      '--ui-transport': '#f7fbf9',
+      '--ui-surface': '#e0ede6',
+      '--ui-surface-hover': '#d1e4da',
+      '--ui-input': '#ffffff',
+      '--ui-modal': '#fbfefd',
+      '--ui-border': 'rgba(6, 78, 59, 0.11)',
+      '--ui-border-strong': 'rgba(6, 78, 59, 0.22)',
+      '--ui-text': '#0f241d',
+      '--ui-text-secondary': '#2f4b41',
+      '--ui-text-muted': '#5b756b',
+      '--ui-accent': '#059669',
+      '--ui-accent-hover': '#047857',
+      '--ui-accent-fg': '#ffffff',
+      '--ui-accent-soft': 'rgba(5, 150, 105, 0.13)',
+      '--ui-accent-text': '#047857',
+      '--ui-accent-ring': 'rgba(5, 150, 105, 0.38)',
+      '--ui-slider-track': 'rgba(15, 36, 29, 0.15)',
+      '--ui-slider-thumb': '#ffffff',
+      '--ui-scroll-thumb': 'rgba(91, 117, 107, 0.35)',
+      '--ui-toggle-off': '#c7d8d0',
+    },
+  },
+  {
+    id: 'light-rose',
+    mode: 'light',
+    name: 'Blush Quartz',
+    swatch: '#e11d48',
+    vars: {
+      '--ui-bg': '#f9f1f3',
+      '--ui-header': '#fdf8f9',
+      '--ui-sidebar': '#fffcfd',
+      '--ui-tabbar': '#f5e9ec',
+      '--ui-transport': '#fdf8f9',
+      '--ui-surface': '#f1e1e5',
+      '--ui-surface-hover': '#e8cfd6',
+      '--ui-input': '#ffffff',
+      '--ui-modal': '#fffcfd',
+      '--ui-border': 'rgba(76, 5, 25, 0.1)',
+      '--ui-border-strong': 'rgba(76, 5, 25, 0.2)',
+      '--ui-text': '#2a0f18',
+      '--ui-text-secondary': '#593340',
+      '--ui-text-muted': '#8a6270',
+      '--ui-accent': '#e11d48',
+      '--ui-accent-hover': '#be123c',
+      '--ui-accent-fg': '#ffffff',
+      '--ui-accent-soft': 'rgba(225, 29, 72, 0.12)',
+      '--ui-accent-text': '#9f1239',
+      '--ui-accent-ring': 'rgba(225, 29, 72, 0.38)',
+      '--ui-slider-track': 'rgba(42, 15, 24, 0.15)',
+      '--ui-slider-thumb': '#ffffff',
+      '--ui-scroll-thumb': 'rgba(138, 98, 112, 0.35)',
+      '--ui-toggle-off': '#dec7ce',
+    },
+  },
+  {
+    id: 'light-blue',
+    mode: 'light',
+    name: 'Slate Cobalt',
+    swatch: '#2563eb',
+    vars: {
+      '--ui-bg': '#eef2f7',
+      '--ui-header': '#f8fafc',
+      '--ui-sidebar': '#ffffff',
+      '--ui-tabbar': '#eef2f6',
+      '--ui-transport': '#f8fafc',
+      '--ui-surface': '#e2e8f0',
+      '--ui-surface-hover': '#d5deea',
+      '--ui-input': '#ffffff',
+      '--ui-modal': '#ffffff',
+      '--ui-border': 'rgba(15, 23, 42, 0.11)',
+      '--ui-border-strong': 'rgba(15, 23, 42, 0.22)',
+      '--ui-text': '#0f172a',
+      '--ui-text-secondary': '#334155',
+      '--ui-text-muted': '#64748b',
+      '--ui-accent': '#2563eb',
+      '--ui-accent-hover': '#1d4ed8',
+      '--ui-accent-fg': '#ffffff',
+      '--ui-accent-soft': 'rgba(37, 99, 235, 0.12)',
+      '--ui-accent-text': '#1d4ed8',
+      '--ui-accent-ring': 'rgba(37, 99, 235, 0.38)',
+      '--ui-slider-track': 'rgba(15, 23, 42, 0.15)',
+      '--ui-slider-thumb': '#ffffff',
+      '--ui-scroll-thumb': 'rgba(100, 116, 139, 0.35)',
+      '--ui-toggle-off': '#cbd5e1',
+    },
+  },
+];
+
+export const ALL_THEMES: AppTheme[] = [...DARK_THEMES, ...LIGHT_THEMES];
+
+export const DEFAULT_THEME_ID: ThemeId = 'dark-amber';
+
+export function getThemeById(id: string | null | undefined): AppTheme {
+  return ALL_THEMES.find((theme) => theme.id === id) ?? DARK_THEMES[0];
+}
+
+export function getThemesByMode(mode: ThemeMode): AppTheme[] {
+  return mode === 'light' ? LIGHT_THEMES : DARK_THEMES;
+}
+
+export function applyThemeToDocument(theme: AppTheme): void {
+  if (typeof document === 'undefined') return;
+  const root = document.documentElement;
+  root.classList.toggle('dark', theme.mode === 'dark');
+  root.classList.toggle('light', theme.mode === 'light');
+  root.dataset.themeMode = theme.mode;
+  root.dataset.themeId = theme.id;
+  for (const [key, value] of Object.entries(theme.vars)) {
+    root.style.setProperty(key, value);
+  }
+}

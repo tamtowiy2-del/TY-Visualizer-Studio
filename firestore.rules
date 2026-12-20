@@ -1,0 +1,130 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidProject(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'title',
+          'artist',
+          'lrcText',
+          'settings',
+          'aspectRatio',
+          'visualizerMode',
+          'lyricCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'title',
+          'artist',
+          'lrcText',
+          'settings',
+          'aspectRatio',
+          'visualizerMode',
+          'lyricCount',
+          'spreadsheetId',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 140
+        && data.artist is string
+        && data.artist.size() <= 120
+        && data.lrcText is string
+        && data.lrcText.size() <= 120000
+        && data.settings is map
+        && data.settings.size() <= 80
+        && data.aspectRatio is string
+        && data.aspectRatio in ['16:9', '9:16', '1:1']
+        && data.visualizerMode is string
+        && data.visualizerMode.size() >= 1
+        && data.visualizerMode.size() <= 40
+        && data.lyricCount is number
+        && data.lyricCount >= 0
+        && data.lyricCount <= 5000
+        && (!('spreadsheetId' in data) || (data.spreadsheetId is string && data.spreadsheetId.size() <= 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId}/projects/{projectId} {
+      // Single-document read restricted strictly to owner
+      allow get: if isOwner(userId) && isValidId(userId) && isValidId(projectId);
+
+      // List query strictly enforces ownership via both path wildcard and resource data
+      allow list: if isOwner(userId)
+        && isValidId(userId)
+        && resource.data.ownerId == request.auth.uid;
+
+      // Create enforces verified user, valid IDs, strict schema blueprint, and server timestamps
+      allow create: if isVerified()
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidId(projectId)
+        && isValidProject(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      // Update enforces verified owner, blueprint, immutable ownerId/createdAt, server updatedAt, and allowlisted mutable fields
+      allow update: if isVerified()
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidId(projectId)
+        && isValidProject(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title',
+          'artist',
+          'lrcText',
+          'settings',
+          'aspectRatio',
+          'visualizerMode',
+          'lyricCount',
+          'spreadsheetId',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerified()
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidId(projectId);
+    }
+  }
+}

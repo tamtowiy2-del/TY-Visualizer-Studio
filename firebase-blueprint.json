@@ -1,0 +1,87 @@
+{
+  "entities": {
+    "StudioProject": {
+      "title": "StudioProject",
+      "description": "Saved TY Visualizer Studio project metadata, visualizer settings, and Enhanced LRC lyrics belonging strictly to a single authenticated user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the project owner."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140,
+          "description": "Display title of the saved project / song."
+        },
+        "artist": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Artist or singer name."
+        },
+        "lrcText": {
+          "type": "string",
+          "maxLength": 120000,
+          "description": "Serialized standard or Enhanced LRC word-level lyrics."
+        },
+        "settings": {
+          "type": "object",
+          "description": "VisualizerSettings configuration snapshot (no binary media blobs)."
+        },
+        "aspectRatio": {
+          "type": "string",
+          "enum": ["16:9", "9:16", "1:1"],
+          "description": "Project aspect ratio."
+        },
+        "visualizerMode": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Active visualizer preset mode ID."
+        },
+        "lyricCount": {
+          "type": "number",
+          "description": "Number of lyric lines saved in lrcText."
+        },
+        "spreadsheetId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Optional linked Google Spreadsheet ID."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "artist",
+        "lrcText",
+        "settings",
+        "aspectRatio",
+        "visualizerMode",
+        "lyricCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/projects/{projectId}": {
+      "schema": {
+        "$ref": "#/entities/StudioProject"
+      },
+      "description": "Private user-owned saved studio projects with visualizer settings and Enhanced LRC lyrics."
+    }
+  }
+}
