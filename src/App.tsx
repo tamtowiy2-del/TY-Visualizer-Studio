@@ -30,6 +30,14 @@ import {
 } from './utils/presets';
 import { getApiUrl } from './utils/api';
 import {
+  AUTO_FULLSCREEN_EVENTS,
+  FULLSCREEN_CHANGE_EVENTS,
+  isFullscreenActive,
+  requestAppFullscreen,
+  shouldAttemptAutoFullscreen,
+  toggleAppFullscreen,
+} from './utils/fullscreen';
+import {
   buildExportFilename,
   getExportBitrate,
   getExportDimensions,
@@ -87,6 +95,10 @@ export default function App() {
 
   // Cinematic opening splash screen
   const [showSplash, setShowSplash] = useState(true);
+
+  // Auto-fullscreen state (synced with browser Fullscreen API)
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(() => isFullscreenActive());
+  const autoFullscreenDoneRef = useRef<boolean>(isFullscreenActive());
 
   // Export modal & recorder state
   const [exportOpen, setExportOpen] = useState(false);
@@ -198,6 +210,82 @@ export default function App() {
       // Ignore storage quota errors in restricted preview sandboxes
     }
   }, [themeId]);
+
+  // Zero-delay auto-fullscreen on open + instant first-gesture fallback if blocked by browser policy
+  useEffect(() => {
+    let gestureListenersAttached = false;
+
+    const removeGestureListeners = () => {
+      if (!gestureListenersAttached) return;
+      gestureListenersAttached = false;
+      AUTO_FULLSCREEN_EVENTS.forEach((eventName) => {
+        window.removeEventListener(eventName, handleFirstGesture, true);
+      });
+    };
+
+    const syncFullscreen = () => {
+      const active = isFullscreenActive();
+      setIsFullscreen(active);
+      if (active) {
+        autoFullscreenDoneRef.current = true;
+        removeGestureListeners();
+      }
+    };
+
+    const handleFirstGesture = (event: Event) => {
+      if (autoFullscreenDoneRef.current) {
+        removeGestureListeners();
+        return;
+      }
+      if (event instanceof KeyboardEvent && event.key === 'Escape') {
+        return;
+      }
+      const target = event.target;
+      if (
+        target instanceof Element &&
+        target.closest('[data-fullscreen-toggle="true"]')
+      ) {
+        return;
+      }
+      if (!shouldAttemptAutoFullscreen()) {
+        autoFullscreenDoneRef.current = true;
+        removeGestureListeners();
+        return;
+      }
+      void requestAppFullscreen().then((entered) => {
+        if (entered) {
+          autoFullscreenDoneRef.current = true;
+          setIsFullscreen(true);
+          removeGestureListeners();
+        }
+      });
+    };
+
+    FULLSCREEN_CHANGE_EVENTS.forEach((eventName) => {
+      document.addEventListener(eventName, syncFullscreen);
+    });
+
+    if (!autoFullscreenDoneRef.current && shouldAttemptAutoFullscreen()) {
+      gestureListenersAttached = true;
+      AUTO_FULLSCREEN_EVENTS.forEach((eventName) => {
+        window.addEventListener(eventName, handleFirstGesture, { capture: true, passive: true });
+      });
+    }
+
+    return () => {
+      removeGestureListeners();
+      FULLSCREEN_CHANGE_EVENTS.forEach((eventName) => {
+        document.removeEventListener(eventName, syncFullscreen);
+      });
+    };
+  }, []);
+
+  const handleToggleFullscreen = useCallback(() => {
+    autoFullscreenDoneRef.current = true;
+    void toggleAppFullscreen().then((active) => {
+      setIsFullscreen(active);
+    });
+  }, []);
 
   const handleThemeModeChange = useCallback((mode: ThemeMode) => {
     setThemeId((prevId) => {
@@ -911,7 +999,10 @@ export default function App() {
   }, []);
 
   return (
-    <div className="flex min-h-screen flex-col bg-[var(--ui-bg)] text-[var(--ui-text)] lg:h-screen lg:overflow-hidden">
+    <div
+      data-fullscreen={isFullscreen ? 'true' : 'false'}
+      className="flex min-h-screen flex-col bg-[var(--ui-bg)] text-[var(--ui-text)] lg:h-screen lg:overflow-hidden"
+    >
       <TopHeader
         aspectRatio={settings.aspectRatio}
         onAspectRatioChange={(aspectRatio) => handleUpdateSettings({ aspectRatio })}
@@ -920,6 +1011,8 @@ export default function App() {
         onOpenTheme={() => setThemeModalOpen(true)}
         themeSwatch={activeTheme.swatch}
         onOpenCloud={() => setCloudModalOpen(true)}
+        isFullscreen={isFullscreen}
+        onToggleFullscreen={handleToggleFullscreen}
         onOpenExport={() => setExportOpen(true)}
         isRecording={isRecording}
       />

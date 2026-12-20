@@ -5,6 +5,8 @@ import {
   FileAudio,
   FileText,
   Film,
+  Maximize2,
+  Minimize2,
   Monitor,
   Palette,
   Smartphone,
@@ -21,6 +23,8 @@ interface TopHeaderProps {
   onOpenTheme: () => void;
   themeSwatch: string;
   onOpenCloud: () => void;
+  isFullscreen: boolean;
+  onToggleFullscreen: () => void;
   onOpenExport: () => void;
   isRecording: boolean;
 }
@@ -44,6 +48,8 @@ export function TopHeader({
   onOpenTheme,
   themeSwatch,
   onOpenCloud,
+  isFullscreen,
+  onToggleFullscreen,
   onOpenExport,
   isRecording,
 }: TopHeaderProps) {
@@ -164,6 +170,23 @@ export function TopHeader({
             style={{ backgroundColor: themeSwatch }}
             aria-hidden="true"
           />
+        </button>
+
+        {/* Fullscreen Toggle Button */}
+        <button
+          type="button"
+          data-fullscreen-toggle="true"
+          onClick={onToggleFullscreen}
+          title={isFullscreen ? 'Keluar layar penuh' : 'Mode layar penuh'}
+          aria-label={isFullscreen ? 'Keluar dari layar penuh' : 'Masuk ke layar penuh'}
+          aria-pressed={isFullscreen}
+          className="inline-flex shrink-0 items-center justify-center rounded-lg border border-[var(--ui-border)] bg-[var(--ui-surface)] p-1.5 text-[var(--ui-text)] transition-colors hover:bg-[var(--ui-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ui-accent-ring)]"
+        >
+          {isFullscreen ? (
+            <Minimize2 className="h-3.5 w-3.5 text-[var(--ui-accent)]" aria-hidden="true" />
+          ) : (
+            <Maximize2 className="h-3.5 w-3.5 text-[var(--ui-accent)]" aria-hidden="true" />
+          )}
         </button>
 
         {/* Primary Export CTA */}
