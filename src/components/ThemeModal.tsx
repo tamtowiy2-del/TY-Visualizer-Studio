@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Check, Moon, Sun, X } from 'lucide-react';
 import type { ThemeId, ThemeMode } from '../types/studio';
 import { getThemesByMode } from '../utils/themes';
@@ -20,6 +21,17 @@ export function ThemeModal({
   onModeChange,
   onThemeSelect,
 }: ThemeModalProps) {
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const themes = getThemesByMode(themeMode);

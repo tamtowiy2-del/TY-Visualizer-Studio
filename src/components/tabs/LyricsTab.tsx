@@ -27,8 +27,26 @@ import {
   serializeLrc,
   updateLyricLine,
 } from '../../utils/lrc';
-import { formatApiErrorMessage, getApiUrl, safeReadJson } from '../../utils/api';
-import { prepareAudioForLyricsSync } from '../../utils/audioCompact';
+import {
+  formatApiErrorMessage,
+  getLyricsSyncEndpoints,
+  isRequestSizeError,
+  safeReadJson,
+} from '../../utils/api';
+import {
+  arrayBufferToBase64,
+  decodeAudioFileToMonoPcm,
+  downsampleMonoSamples,
+  encodeMonoPcmWav,
+  FALLBACK_CHUNK_SAMPLE_RATE,
+  fileToBase64,
+  mergeChunkLyricLines,
+  PRIMARY_CHUNK_DURATION_SECONDS,
+  PRIMARY_CHUNK_SAMPLE_RATE,
+  shiftLyricLines,
+  sliceSamplesIntoChunks,
+  type AudioPcmChunk,
+} from '../../utils/audioCompact';
 import { FONT_OPTIONS, LYRIC_ANIMATION_OPTIONS } from '../../utils/presets';
 import {
   ColorSwatchInput,
@@ -139,6 +157,13 @@ export function LyricsTab({
     onLyricsChange(lines);
   };
 
+  const formatShortTime = (sec: number) => {
+    const safe = Math.max(0, Math.floor(sec));
+    const m = Math.floor(safe / 60);
+    const s = safe % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  };
+
   const handleAiSync = async () => {
     setAiError(null);
     setAiStatus(null);
@@ -165,48 +190,201 @@ export function LyricsTab({
       return;
     }
 
+    const candidateEndpoints = getLyricsSyncEndpoints();
+    let activeEndpoint: string | null = null;
+
+    const postSyncPayload = async (bodyPayload: Record<string, unknown>) => {
+      const endpointsToTry = activeEndpoint ? [activeEndpoint] : candidateEndpoints;
+      let lastParsed: Awaited<ReturnType<typeof safeReadJson<{ lrc?: string; error?: string }>>> | null = null;
+
+      for (let i = 0; i < endpointsToTry.length; i++) {
+        const endpoint = endpointsToTry[i];
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(bodyPayload),
+        });
+        const parsed = await safeReadJson<{ lrc?: string; error?: string }>(res);
+        lastParsed = parsed;
+
+        const missingRoute = parsed.status === 404 || parsed.status === 405 || parsed.isHtml;
+        if (missingRoute && i + 1 < endpointsToTry.length) {
+          continue;
+        }
+        if (!missingRoute) {
+          activeEndpoint = endpoint;
+        }
+        return parsed;
+      }
+      return lastParsed!;
+    };
+
+    const syncOneChunk = async (
+      chunk: AudioPcmChunk,
+      isMultiChunk: boolean,
+      splitDepth: number
+    ): Promise<LyricLine[]> => {
+      if (chunk.isSilent) return [];
+
+      const encodeAndPost = async (samples: Float32Array, sampleRate: number) => {
+        const wavBuffer = encodeMonoPcmWav(samples, sampleRate, 8);
+        const audioBase64 = arrayBufferToBase64(wavBuffer);
+        return postSyncPayload({
+          audioBase64,
+          mimeType: 'audio/wav',
+          mode: syncMode,
+          manualLyrics: syncMode === 'guided' ? manualText : undefined,
+          durationSeconds: chunk.durationSeconds,
+          isChunk: isMultiChunk,
+          allowEmpty: isMultiChunk,
+        });
+      };
+
+      let lastRes: Awaited<ReturnType<typeof postSyncPayload>> | null = null;
+
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const res = await encodeAndPost(chunk.samples, chunk.sampleRate);
+        lastRes = res;
+
+        if (res.ok && typeof res.data?.lrc === 'string') {
+          const parsedLines = parseLrc(res.data.lrc);
+          return shiftLyricLines(parsedLines, chunk.startSeconds);
+        }
+
+        const errText = res.data?.error ?? '';
+        // Automatically shrink/split the chunk if account tier rejects payload size
+        if (isRequestSizeError(res.status, errText) && splitDepth < 2) {
+          if (chunk.sampleRate > FALLBACK_CHUNK_SAMPLE_RATE) {
+            const down = downsampleMonoSamples(
+              chunk.samples,
+              chunk.sampleRate,
+              FALLBACK_CHUNK_SAMPLE_RATE
+            );
+            return syncOneChunk(
+              {
+                ...chunk,
+                samples: down,
+                sampleRate: FALLBACK_CHUNK_SAMPLE_RATE,
+              },
+              true,
+              splitDepth + 1
+            );
+          }
+
+          if (chunk.durationSeconds > 6) {
+            const subChunks = sliceSamplesIntoChunks(
+              chunk.samples,
+              chunk.sampleRate,
+              Math.max(5, chunk.durationSeconds / 2),
+              1.0
+            );
+            if (subChunks.length > 1) {
+              const collected: LyricLine[][] = [];
+              for (const sub of subChunks) {
+                const subLines = await syncOneChunk(
+                  {
+                    ...sub,
+                    startSeconds: chunk.startSeconds + sub.startSeconds,
+                    endSeconds: chunk.startSeconds + sub.endSeconds,
+                  },
+                  true,
+                  splitDepth + 1
+                );
+                collected.push(subLines);
+              }
+              return mergeChunkLyricLines(collected);
+            }
+          }
+        }
+
+        // Back off briefly on transient 429 rate limits
+        if (res.status === 429 && attempt < 2) {
+          await new Promise((resolve) => window.setTimeout(resolve, 1600 * (attempt + 1)));
+          continue;
+        }
+
+        break;
+      }
+
+      throw new Error(
+        formatApiErrorMessage(lastRes!, 'Gagal menyinkronkan lirik dengan AI.')
+      );
+    };
+
     setIsSyncing(true);
     try {
-      setAiStatus(
-        audioFile.size > 3.5 * 1024 * 1024
-          ? 'Mengoptimalkan ukuran audio agar cepat diproses...'
-          : 'Menyiapkan audio...'
-      );
-      const { audioBase64, mimeType, compressed } = await prepareAudioForLyricsSync(audioFile);
+      setAiStatus('Mengoptimalkan audio menjadi segmen ringan...');
 
-      setAiStatus(
-        compressed
-          ? 'Audio dioptimalkan. Menganalisis vokal dengan Gemini AI...'
-          : 'Menganalisis vokal dengan Gemini AI...'
-      );
-      const res = await fetch(getApiUrl('/api/lyrics/sync'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      let chunkResults: LyricLine[][] = [];
+
+      try {
+        const decoded = await decodeAudioFileToMonoPcm(
+          audioFile,
+          PRIMARY_CHUNK_SAMPLE_RATE
+        );
+        const chunks = sliceSamplesIntoChunks(
+          decoded.samples,
+          decoded.sampleRate,
+          PRIMARY_CHUNK_DURATION_SECONDS,
+          2.0
+        );
+        if (chunks.length === 0) {
+          throw new Error('File audio kosong atau tidak memiliki sampel suara.');
+        }
+
+        const isMultiChunk = chunks.length > 1;
+        for (let i = 0; i < chunks.length; i++) {
+          const chunk = chunks[i];
+          if (chunk.isSilent) continue;
+          setAiStatus(
+            isMultiChunk
+              ? `Menganalisis bagian ${i + 1}/${chunks.length} (${formatShortTime(chunk.startSeconds)}–${formatShortTime(chunk.endSeconds)})...`
+              : 'Menganalisis vokal dengan Gemini AI...'
+          );
+          const lines = await syncOneChunk(chunk, isMultiChunk, 0);
+          if (lines.length > 0) {
+            chunkResults.push(lines);
+          }
+        }
+      } catch (decodeErr: unknown) {
+        // Fallback only for very small files if browser AudioContext cannot decode format
+        const isDecodeFailure =
+          decodeErr instanceof Error &&
+          /(decode|EncodingError|supported)/i.test(decodeErr.message + ' ' + decodeErr.name);
+        if (!isDecodeFailure || audioFile.size > 350 * 1024) {
+          throw decodeErr;
+        }
+
+        setAiStatus('Menganalisis vokal dengan Gemini AI...');
+        const audioBase64 = await fileToBase64(audioFile);
+        const fallbackRes = await postSyncPayload({
           audioBase64,
-          mimeType,
+          mimeType: (audioFile.type || 'audio/mpeg').split(';')[0].trim().toLowerCase(),
           mode: syncMode,
           manualLyrics: syncMode === 'guided' ? manualText : undefined,
           durationSeconds: audioSource.duration || undefined,
-        }),
-      });
+          isChunk: false,
+          allowEmpty: false,
+        });
+        if (!fallbackRes.ok || !fallbackRes.data?.lrc) {
+          throw new Error(
+            formatApiErrorMessage(fallbackRes, 'Gagal menyinkronkan lirik dengan AI.')
+          );
+        }
+        chunkResults = [parseLrc(fallbackRes.data.lrc)];
+      }
 
-      const parsedRes = await safeReadJson<{ lrc?: string; error?: string }>(res);
-      if (!parsedRes.ok || !parsedRes.data?.lrc) {
+      const merged = mergeChunkLyricLines(chunkResults);
+      if (merged.length === 0) {
         throw new Error(
-          formatApiErrorMessage(parsedRes, 'Gagal menyinkronkan lirik dengan AI.')
+          'Tidak ditemukan lirik vokal yang jelas pada audio ini. Pastikan file berisi vokal atau gunakan editor manual.'
         );
       }
 
-      const parsed = parseLrc(parsedRes.data.lrc);
-      if (parsed.length === 0) {
-        throw new Error('Output AI tidak berisi baris lirik LRC yang valid.');
-      }
-
-      onLyricsChange(parsed);
-      setRawInput(serializeLrc(parsed));
+      onLyricsChange(merged);
+      setRawInput(serializeLrc(merged));
       setViewMode('editor');
-      setAiStatus(`Sinkronisasi selesai! (${parsed.length} baris lirik)`);
+      setAiStatus(`Sinkronisasi selesai! (${merged.length} baris lirik)`);
     } catch (err: unknown) {
       const msg =
         err instanceof Error ? err.message : 'Terjadi kesalahan saat menghubungi AI.';

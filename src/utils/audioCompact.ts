@@ -1,5 +1,14 @@
-// Target max decoded audio payload so base64 JSON stays safely under Netlify's 6 MB limit.
+import type { LyricLine } from '../types/studio';
+
+// Target max decoded audio payload so base64 JSON stays small (~400 KB) for strict
+// free-tier Gemini inline request limits AND stays well under Netlify's 6 MB limit.
+export const TIER_SAFE_CHUNK_BYTES = Math.floor(320 * 1024);
 export const NETLIFY_SAFE_AUDIO_BYTES = Math.floor(3.5 * 1024 * 1024);
+
+export const PRIMARY_CHUNK_SAMPLE_RATE = 12000;
+export const FALLBACK_CHUNK_SAMPLE_RATE = 8000;
+export const PRIMARY_CHUNK_DURATION_SECONDS = 24;
+export const FALLBACK_CHUNK_DURATION_SECONDS = 12;
 
 export interface WavTargetProfile {
   sampleRate: number;
@@ -12,6 +21,17 @@ const WAV_PROFILES: WavTargetProfile[] = [
   { sampleRate: 12000, bitsPerSample: 8 },
   { sampleRate: 8000, bitsPerSample: 8 },
 ];
+
+export interface AudioPcmChunk {
+  index: number;
+  startSeconds: number;
+  endSeconds: number;
+  durationSeconds: number;
+  samples: Float32Array;
+  sampleRate: number;
+  rms: number;
+  isSilent: boolean;
+}
 
 export function estimateWavByteSize(
   durationSeconds: number,
@@ -36,6 +56,198 @@ export function selectWavProfileForDuration(
     }
   }
   return WAV_PROFILES[WAV_PROFILES.length - 1];
+}
+
+export function computeRmsEnergy(samples: Float32Array): number {
+  if (samples.length === 0) return 0;
+  let sumSq = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const s = samples[i];
+    sumSq += s * s;
+  }
+  return Math.sqrt(sumSq / samples.length);
+}
+
+/**
+ * Searches within [targetIndex - searchRadius, targetIndex + searchRadius] for the
+ * quietest window so chunk boundaries avoid slicing through the middle of a sung word.
+ */
+export function findQuietSplitIndex(
+  samples: Float32Array,
+  sampleRate: number,
+  targetIndex: number,
+  searchWindowSeconds: number = 2.0
+): number {
+  const total = samples.length;
+  const clampedTarget = Math.max(0, Math.min(total, Math.round(targetIndex)));
+  const radius = Math.round(Math.max(0, searchWindowSeconds) * sampleRate);
+  const windowSize = Math.max(64, Math.round(0.18 * sampleRate));
+  const step = Math.max(32, Math.round(0.05 * sampleRate));
+
+  const minStart = Math.max(0, clampedTarget - radius);
+  const maxStart = Math.min(total - windowSize, clampedTarget + radius);
+  if (maxStart <= minStart) return clampedTarget;
+
+  let bestCenter = clampedTarget;
+  let bestEnergy = Number.POSITIVE_INFINITY;
+
+  for (let start = minStart; start <= maxStart; start += step) {
+    let sumSq = 0;
+    const end = Math.min(total, start + windowSize);
+    for (let i = start; i < end; i++) {
+      const s = samples[i];
+      sumSq += s * s;
+    }
+    const meanSq = sumSq / Math.max(1, end - start);
+    if (meanSq < bestEnergy) {
+      bestEnergy = meanSq;
+      bestCenter = start + Math.floor((end - start) / 2);
+    }
+  }
+
+  return bestCenter;
+}
+
+/**
+ * Splits a mono PCM buffer into valley-aligned chunks so each chunk stays compact
+ * for Gemini account-tier limits and finishes fast inside serverless timeouts.
+ */
+export function sliceSamplesIntoChunks(
+  samples: Float32Array,
+  sampleRate: number,
+  chunkDurationSeconds: number = PRIMARY_CHUNK_DURATION_SECONDS,
+  searchWindowSeconds: number = 2.0,
+  silenceThreshold: number = 0.0035
+): AudioPcmChunk[] {
+  const total = samples.length;
+  if (total === 0 || sampleRate <= 0) return [];
+
+  const targetFrames = Math.max(sampleRate, Math.round(chunkDurationSeconds * sampleRate));
+  if (total <= Math.round(targetFrames * 1.15)) {
+    const rms = computeRmsEnergy(samples);
+    const dur = total / sampleRate;
+    return [
+      {
+        index: 0,
+        startSeconds: 0,
+        endSeconds: dur,
+        durationSeconds: dur,
+        samples,
+        sampleRate,
+        rms,
+        isSilent: rms < silenceThreshold,
+      },
+    ];
+  }
+
+  const chunks: AudioPcmChunk[] = [];
+  let cursor = 0;
+  let index = 0;
+
+  while (cursor < total) {
+    const remaining = total - cursor;
+    let nextCut = total;
+    if (remaining > Math.round(targetFrames * 1.15)) {
+      const rawTarget = cursor + targetFrames;
+      const candidate = findQuietSplitIndex(samples, sampleRate, rawTarget, searchWindowSeconds);
+      // Ensure forward progress (never create tiny sliver chunks)
+      const minCut = cursor + Math.round(targetFrames * 0.55);
+      const maxCut = total - Math.round(sampleRate * 3);
+      nextCut = Math.max(minCut, Math.min(maxCut, candidate));
+    }
+
+    const slice = samples.subarray(cursor, nextCut);
+    const rms = computeRmsEnergy(slice);
+    const startSeconds = cursor / sampleRate;
+    const endSeconds = nextCut / sampleRate;
+
+    chunks.push({
+      index,
+      startSeconds,
+      endSeconds,
+      durationSeconds: endSeconds - startSeconds,
+      samples: slice,
+      sampleRate,
+      rms,
+      isSilent: rms < silenceThreshold,
+    });
+
+    cursor = nextCut;
+    index += 1;
+  }
+
+  return chunks;
+}
+
+/**
+ * Downsamples a mono Float32Array linearly to a lower sample rate (used when retrying
+ * a chunk at 8 kHz if an account tier enforces an even smaller size limit).
+ */
+export function downsampleMonoSamples(
+  samples: Float32Array,
+  fromRate: number,
+  toRate: number
+): Float32Array {
+  if (toRate >= fromRate || samples.length === 0) return samples;
+  const ratio = fromRate / toRate;
+  const outLength = Math.max(1, Math.floor(samples.length / ratio));
+  const out = new Float32Array(outLength);
+
+  for (let i = 0; i < outLength; i++) {
+    const start = Math.floor(i * ratio);
+    const end = Math.min(samples.length, Math.max(start + 1, Math.floor((i + 1) * ratio)));
+    let sum = 0;
+    for (let j = start; j < end; j++) {
+      sum += samples[j];
+    }
+    out[i] = sum / (end - start);
+  }
+
+  return out;
+}
+
+/**
+ * Shifts all line and word-level Enhanced LRC timestamps forward by offsetSeconds.
+ */
+export function shiftLyricLines(lines: LyricLine[], offsetSeconds: number): LyricLine[] {
+  const safeOffset = Number.isFinite(offsetSeconds) ? offsetSeconds : 0;
+  return lines.map((line) => ({
+    ...line,
+    time: Number(Math.max(0, line.time + safeOffset).toFixed(2)),
+    words: line.words?.map((word) => ({
+      ...word,
+      time: Number(Math.max(0, word.time + safeOffset).toFixed(2)),
+    })),
+  }));
+}
+
+/**
+ * Merges chunked lyric lines in strict chronological order, deduplicating identical
+ * boundary lines or consecutive instrumental markers.
+ */
+export function mergeChunkLyricLines(chunks: LyricLine[][]): LyricLine[] {
+  const flat = chunks.flat().sort((a, b) => a.time - b.time);
+  const merged: LyricLine[] = [];
+
+  for (const line of flat) {
+    const normalized = line.text.trim().toLowerCase().replace(/\s+/g, ' ');
+    if (!normalized) continue;
+
+    const prev = merged[merged.length - 1];
+    if (prev) {
+      const prevNorm = prev.text.trim().toLowerCase().replace(/\s+/g, ' ');
+      const gap = line.time - prev.time;
+      if (normalized === '♪' && prevNorm === '♪' && gap < 5) {
+        continue;
+      }
+      if (normalized === prevNorm && gap < 2.0) {
+        continue;
+      }
+    }
+    merged.push(line);
+  }
+
+  return merged;
 }
 
 /**
@@ -102,7 +314,7 @@ export function arrayBufferToBase64(buffer: ArrayBuffer): string {
   return btoa(binary);
 }
 
-function fileToBase64(file: File): Promise<string> {
+export function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
@@ -119,7 +331,7 @@ function mixToMono(audioBuffer: AudioBuffer): Float32Array {
   const channelCount = audioBuffer.numberOfChannels;
   const length = audioBuffer.length;
   if (channelCount === 1) {
-    return audioBuffer.getChannelData(0);
+    return new Float32Array(audioBuffer.getChannelData(0));
   }
   const mixed = new Float32Array(length);
   for (let c = 0; c < channelCount; c++) {
@@ -132,9 +344,49 @@ function mixToMono(audioBuffer: AudioBuffer): Float32Array {
 }
 
 /**
- * Prepares audio for AI transcription/sync: sends small files directly, or automatically
- * downsamples larger files into a lightweight mono WAV so they fit safely within
- * Netlify's 6 MB serverless payload limit while preserving clear vocals.
+ * Decodes an uploaded audio file directly into a lightweight mono PCM stream
+ * suitable for fast valley-aligned chunking and 8-bit WAV encoding.
+ */
+export async function decodeAudioFileToMonoPcm(
+  file: File,
+  targetSampleRate: number = PRIMARY_CHUNK_SAMPLE_RATE
+): Promise<{ samples: Float32Array; sampleRate: number; durationSeconds: number }> {
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx || typeof OfflineAudioContext === 'undefined') {
+    throw new Error(
+      'Browser Anda tidak mendukung pemrosesan audio otomatis. Gunakan Chrome, Edge, Firefox, atau Safari terbaru.'
+    );
+  }
+
+  const tempCtx = new AudioCtx();
+  try {
+    const arrayBuffer = await file.arrayBuffer();
+    const decoded = await tempCtx.decodeAudioData(arrayBuffer.slice(0));
+    const durationSeconds = decoded.duration;
+    const targetFrames = Math.max(1, Math.ceil(durationSeconds * targetSampleRate));
+
+    const offline = new OfflineAudioContext(1, targetFrames, targetSampleRate);
+    const source = offline.createBufferSource();
+    source.buffer = decoded;
+    source.connect(offline.destination);
+    source.start(0);
+    const rendered = await offline.startRendering();
+    const samples = mixToMono(rendered);
+
+    return {
+      samples,
+      sampleRate: targetSampleRate,
+      durationSeconds,
+    };
+  } finally {
+    void tempCtx.close().catch(() => {});
+  }
+}
+
+/**
+ * Prepares audio for AI transcription/sync: kept for small single-request callers.
  */
 export async function prepareAudioForLyricsSync(
   file: File,
@@ -150,43 +402,26 @@ export async function prepareAudioForLyricsSync(
     };
   }
 
-  const AudioCtx =
-    window.AudioContext ||
-    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-  if (!AudioCtx || typeof OfflineAudioContext === 'undefined') {
+  const { samples, sampleRate, durationSeconds } = await decodeAudioFileToMonoPcm(
+    file,
+    PRIMARY_CHUNK_SAMPLE_RATE
+  );
+  const profile = selectWavProfileForDuration(durationSeconds, maxBytes);
+  const targetSamples =
+    profile.sampleRate < sampleRate
+      ? downsampleMonoSamples(samples, sampleRate, profile.sampleRate)
+      : samples;
+  const wavBuffer = encodeMonoPcmWav(targetSamples, profile.sampleRate, profile.bitsPerSample);
+
+  if (wavBuffer.byteLength > maxBytes) {
     throw new Error(
-      'File audio terlalu besar dan browser tidak mendukung kompresi otomatis. Gunakan file MP3 di bawah 3.5 MB.'
+      `Audio berdurasi terlalu panjang setelah dikompres (${(wavBuffer.byteLength / (1024 * 1024)).toFixed(1)} MB). Potong klip lagu lebih pendek lalu coba lagi.`
     );
   }
 
-  const tempCtx = new AudioCtx();
-  try {
-    const arrayBuffer = await file.arrayBuffer();
-    const decoded = await tempCtx.decodeAudioData(arrayBuffer.slice(0));
-    const profile = selectWavProfileForDuration(decoded.duration, maxBytes);
-    const targetFrames = Math.max(1, Math.ceil(decoded.duration * profile.sampleRate));
-
-    const offline = new OfflineAudioContext(1, targetFrames, profile.sampleRate);
-    const source = offline.createBufferSource();
-    source.buffer = decoded;
-    source.connect(offline.destination);
-    source.start(0);
-    const rendered = await offline.startRendering();
-    const monoSamples = mixToMono(rendered);
-    const wavBuffer = encodeMonoPcmWav(monoSamples, profile.sampleRate, profile.bitsPerSample);
-
-    if (wavBuffer.byteLength > maxBytes) {
-      throw new Error(
-        `Audio berdurasi terlalu panjang setelah dikompres (${(wavBuffer.byteLength / (1024 * 1024)).toFixed(1)} MB). Potong klip lagu lebih pendek (< 7 menit) lalu coba lagi.`
-      );
-    }
-
-    return {
-      audioBase64: arrayBufferToBase64(wavBuffer),
-      mimeType: 'audio/wav',
-      compressed: true,
-    };
-  } finally {
-    void tempCtx.close().catch(() => {});
-  }
+  return {
+    audioBase64: arrayBufferToBase64(wavBuffer),
+    mimeType: 'audio/wav',
+    compressed: true,
+  };
 }

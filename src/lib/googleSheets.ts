@@ -1,4 +1,6 @@
 import type { LyricLine, VisualizerSettings } from '../types/studio';
+import { safeReadJson } from '../utils/api';
+import { escapeSheetTitleForA1 } from '../utils/cloudHelpers';
 import { formatLrcTimestamp, parseLrc, parseLrcTimestampInput, serializeLrc } from '../utils/lrc';
 
 export interface SpreadsheetSummary {
@@ -12,6 +14,8 @@ export interface SheetTabInfo {
   title: string;
 }
 
+const MAX_SHEET_LYRIC_ROWS = 2000;
+
 export class SheetsAuthError extends Error {
   constructor(message = 'Sesi Google Sheets berakhir. Silakan hubungkan ulang akun Google.') {
     super(message);
@@ -19,7 +23,11 @@ export class SheetsAuthError extends Error {
   }
 }
 
-async function fetchGoogleApi(url: string, accessToken: string, init?: RequestInit): Promise<Response> {
+async function fetchGoogleApi(
+  url: string,
+  accessToken: string,
+  init?: RequestInit
+): Promise<Response> {
   const res = await fetch(url, {
     ...init,
     headers: {
@@ -34,8 +42,14 @@ async function fetchGoogleApi(url: string, accessToken: string, init?: RequestIn
   return res;
 }
 
-function escapeSheetTitleForA1(sheetTitle: string): string {
-  return `'${sheetTitle.replace(/'/g, "''")}'`;
+async function readGoogleErrorMessage(res: Response, fallback: string): Promise<string> {
+  const parsed = await safeReadJson<{ error?: { message?: string } | string }>(res);
+  const rawErr = parsed.data?.error;
+  if (typeof rawErr === 'string' && rawErr.trim()) return rawErr.trim();
+  if (rawErr && typeof rawErr === 'object' && typeof rawErr.message === 'string' && rawErr.message.trim()) {
+    return rawErr.message.trim();
+  }
+  return fallback;
 }
 
 export async function listUserSpreadsheets(accessToken: string): Promise<SpreadsheetSummary[]> {
@@ -46,10 +60,15 @@ export async function listUserSpreadsheets(accessToken: string): Promise<Spreads
   const url = `https://www.googleapis.com/drive/v3/files?q=${q}&pageSize=30&orderBy=modifiedTime%20desc&fields=${fields}`;
   const res = await fetchGoogleApi(url, accessToken);
   if (!res.ok) {
-    throw new Error('Gagal memuat daftar spreadsheet dari Google Drive.');
+    throw new Error(
+      await readGoogleErrorMessage(res, 'Gagal memuat daftar spreadsheet dari Google Drive.')
+    );
   }
-  const data = (await res.json()) as { files?: SpreadsheetSummary[] };
-  return data.files || [];
+  const parsed = await safeReadJson<{ files?: SpreadsheetSummary[] }>(res);
+  if (parsed.parseFailed || !parsed.data) {
+    throw new Error('Respons Google Drive tidak valid. Silakan coba lagi.');
+  }
+  return parsed.data.files || [];
 }
 
 export async function fetchSpreadsheetTabs(
@@ -60,20 +79,25 @@ export async function fetchSpreadsheetTabs(
   const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}?fields=${fields}`;
   const res = await fetchGoogleApi(url, accessToken);
   if (!res.ok) {
-    throw new Error('Gagal membaca daftar tab di Google Sheet tersebut.');
+    throw new Error(
+      await readGoogleErrorMessage(res, 'Gagal membaca daftar tab di Google Sheet tersebut.')
+    );
   }
-  const data = (await res.json()) as {
+  const parsed = await safeReadJson<{
     properties?: { title?: string };
     sheets?: Array<{ properties?: { sheetId?: number; title?: string } }>;
-  };
-  const tabs: SheetTabInfo[] = (data.sheets || [])
+  }>(res);
+  if (parsed.parseFailed || !parsed.data) {
+    throw new Error('Respons metadata Google Sheets tidak valid. Silakan coba lagi.');
+  }
+  const tabs: SheetTabInfo[] = (parsed.data.sheets || [])
     .map((s) => ({
       sheetId: s.properties?.sheetId ?? 0,
       title: s.properties?.title || '',
     }))
     .filter((t) => Boolean(t.title));
   return {
-    title: data.properties?.title || 'Spreadsheet',
+    title: parsed.data.properties?.title || 'Spreadsheet',
     tabs,
   };
 }
@@ -99,18 +123,33 @@ export async function createProjectSpreadsheet(
     }
   );
   if (!createRes.ok) {
-    throw new Error('Gagal membuat spreadsheet baru di Google Sheets.');
+    throw new Error(
+      await readGoogleErrorMessage(createRes, 'Gagal membuat spreadsheet baru di Google Sheets.')
+    );
   }
-  const created = (await createRes.json()) as {
-    spreadsheetId: string;
-    spreadsheetUrl: string;
-  };
+  const parsed = await safeReadJson<{
+    spreadsheetId?: string;
+    spreadsheetUrl?: string;
+  }>(createRes);
+  if (parsed.parseFailed || !parsed.data?.spreadsheetId) {
+    throw new Error('Google Sheets tidak mengembalikan ID spreadsheet yang valid.');
+  }
+  const spreadsheetId = parsed.data.spreadsheetId;
+  const spreadsheetUrl =
+    parsed.data.spreadsheetUrl || `https://docs.google.com/spreadsheets/d/${spreadsheetId}`;
 
-  await writeProjectValuesToTabs(accessToken, created.spreadsheetId, 'Lirik', settings, lyrics, 'Metadata');
+  await writeProjectValuesToTabs(
+    accessToken,
+    spreadsheetId,
+    'Lirik',
+    settings,
+    lyrics,
+    'Metadata'
+  );
 
   return {
-    spreadsheetId: created.spreadsheetId,
-    spreadsheetUrl: created.spreadsheetUrl,
+    spreadsheetId,
+    spreadsheetUrl,
     title: sheetTitle,
   };
 }
@@ -123,9 +162,10 @@ export async function writeProjectValuesToTabs(
   lyrics: LyricLine[],
   metadataTabTitle?: string
 ): Promise<void> {
+  const limitedLyrics = lyrics.slice(0, MAX_SHEET_LYRIC_ROWS - 1);
   const lyricRows: string[][] = [
     ['Timestamp', 'Teks Lirik', 'Enhanced LRC (Per-Kata)'],
-    ...lyrics.map((line) => [
+    ...limitedLyrics.map((line) => [
       formatLrcTimestamp(line.time),
       line.text,
       serializeLrc([line]),
@@ -142,16 +182,16 @@ export async function writeProjectValuesToTabs(
   if (metadataTabTitle) {
     const metaRows: string[][] = [
       ['Kunci', 'Nilai'],
-      ['Judul Lagu', settings.songTitle],
-      ['Artis / Penyanyi', settings.artistName],
-      ['Watermark', settings.watermark],
-      ['Rasio Aspek', settings.aspectRatio],
-      ['Mode Visualizer', settings.mode],
-      ['Animasi Lirik', settings.lyricAnimation],
+      ['Judul Lagu', settings.songTitle || ''],
+      ['Artis / Penyanyi', settings.artistName || ''],
+      ['Watermark', settings.watermark || ''],
+      ['Rasio Aspek', settings.aspectRatio || '16:9'],
+      ['Mode Visualizer', settings.mode || 'radial'],
+      ['Animasi Lirik', settings.lyricAnimation || 'karaoke'],
       ['Offset Vokal (ms)', String(settings.lyricTimingOffsetMs ?? 60)],
       ['Respons Vokal Real-Time', settings.lyricVocalSync ? 'Aktif' : 'Nonaktif'],
-      ['Font Lirik', settings.lyricFont],
-      ['Partikel Aktif', settings.particleTypes.join(', ')],
+      ['Font Lirik', settings.lyricFont || 'Plus Jakarta Sans'],
+      ['Partikel Aktif', Array.isArray(settings.particleTypes) ? settings.particleTypes.join(', ') : ''],
       ['Diperbarui', new Date().toISOString()],
     ];
     dataPayload.push({
@@ -161,19 +201,27 @@ export async function writeProjectValuesToTabs(
   }
 
   // Clear lyrics range first so leftover rows from longer previous lyric lists don't linger
-  const clearUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(`${escapeSheetTitleForA1(lyricsTabTitle)}!A1:C1000`)}:clear`;
-  await fetchGoogleApi(clearUrl, accessToken, { method: 'POST' });
+  const clearUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(`${escapeSheetTitleForA1(lyricsTabTitle)}!A1:C${MAX_SHEET_LYRIC_ROWS}`)}:clear`;
+  const clearRes = await fetchGoogleApi(clearUrl, accessToken, { method: 'POST' });
+  if (!clearRes.ok) {
+    throw new Error(
+      await readGoogleErrorMessage(clearRes, 'Gagal membersihkan rentang lama di Google Sheet.')
+    );
+  }
 
+  // Use RAW so timestamps like [00:01.00] and lyrics starting with =/+/-/@ are never parsed as formulas
   const updateUrl = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values:batchUpdate`;
   const res = await fetchGoogleApi(updateUrl, accessToken, {
     method: 'POST',
     body: JSON.stringify({
-      valueInputOption: 'USER_ENTERED',
+      valueInputOption: 'RAW',
       data: dataPayload,
     }),
   });
   if (!res.ok) {
-    throw new Error('Gagal menyimpan data ke Google Sheet.');
+    throw new Error(
+      await readGoogleErrorMessage(res, 'Gagal menyimpan data ke Google Sheet.')
+    );
   }
 }
 
@@ -182,22 +230,24 @@ export async function importLyricsFromSheetTab(
   spreadsheetId: string,
   tabTitle: string
 ): Promise<LyricLine[]> {
-  const range = `${escapeSheetTitleForA1(tabTitle)}!A1:C500`;
+  const range = `${escapeSheetTitleForA1(tabTitle)}!A1:C${MAX_SHEET_LYRIC_ROWS}`;
   const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(range)}`;
   const res = await fetchGoogleApi(url, accessToken);
   if (!res.ok) {
-    throw new Error('Gagal membaca baris lirik dari Google Sheet.');
+    throw new Error(
+      await readGoogleErrorMessage(res, 'Gagal membaca baris lirik dari Google Sheet.')
+    );
   }
-  const data = (await res.json()) as { values?: string[][] };
-  const rows = data.values || [];
+  const parsed = await safeReadJson<{ values?: string[][] }>(res);
+  if (parsed.parseFailed || !parsed.data) {
+    throw new Error('Respons data lirik dari Google Sheets tidak valid.');
+  }
+  const rows = parsed.data.values || [];
   if (rows.length === 0) return [];
 
   // Skip header row if it looks like our header or generic Timestamp/Teks columns
   const startIdx =
-    rows[0] &&
-    /timestamp|waktu|time/i.test(String(rows[0][0] || ''))
-      ? 1
-      : 0;
+    rows[0] && /timestamp|waktu|time/i.test(String(rows[0][0] || '')) ? 1 : 0;
 
   const reconstructedLines: string[] = [];
   for (let i = startIdx; i < rows.length; i++) {

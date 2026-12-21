@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { CheckCircle2, Download, Film, Loader2, Square, X } from 'lucide-react';
 import type { AspectRatio, ExportFps, ExportResolution } from '../types/studio';
 import { formatTime, getExportDimensions } from '../utils/studioMath';
@@ -53,6 +54,19 @@ export function ExportModal({
   onStopEarly,
   onCancelExport,
 }: ExportModalProps) {
+  const isBusy = isRecording || isConverting;
+
+  useEffect(() => {
+    if (!open || isBusy) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, isBusy, onClose]);
+
   if (!open) return null;
 
   const dims = getExportDimensions(aspectRatio, resolution);
@@ -64,7 +78,6 @@ export function ExportModal({
       : recordedUrl
         ? 100
         : 0;
-  const isBusy = isRecording || isConverting;
 
   return (
     <div
@@ -72,6 +85,11 @@ export function ExportModal({
       aria-modal="true"
       aria-labelledby="export-modal-title"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !isBusy) {
+          onClose();
+        }
+      }}
     >
       <div className="w-full max-w-md rounded-2xl border border-[var(--ui-border-strong)] bg-[var(--ui-modal)] p-5 text-[var(--ui-text)] shadow-2xl">
         <div className="flex items-start justify-between gap-4">

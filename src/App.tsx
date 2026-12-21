@@ -298,6 +298,7 @@ export default function App() {
     });
   }, []);
 
+  const showToastRef = useRef<(message: string, kind?: 'info' | 'error') => void>(() => {});
   const showToast = useCallback((message: string, kind: 'info' | 'error' = 'info') => {
     setToast({ message, kind });
     if (toastTimerRef.current !== null) {
@@ -307,6 +308,7 @@ export default function App() {
       setToast(null);
     }, 3600);
   }, []);
+  showToastRef.current = showToast;
 
   // Preload built-in photo backdrop assets
   useEffect(() => {
@@ -382,6 +384,15 @@ export default function App() {
         ) {
           recorderRef.current.stop();
         }
+      });
+      el.addEventListener('error', () => {
+        if (!el.src) return;
+        setIsPlaying(false);
+        isPlayingRef.current = false;
+        showToastRef.current(
+          'File audio gagal diputar atau format tidak didukung browser.',
+          'error'
+        );
       });
       audioElRef.current = el;
     }
@@ -488,9 +499,17 @@ export default function App() {
     }
 
     if (audioElRef.current.paused) {
-      void audioElRef.current.play();
-      setIsPlaying(true);
-      isPlayingRef.current = true;
+      audioElRef.current
+        .play()
+        .then(() => {
+          setIsPlaying(true);
+          isPlayingRef.current = true;
+        })
+        .catch(() => {
+          setIsPlaying(false);
+          isPlayingRef.current = false;
+          showToast('Gagal memutar audio. Klik tombol Putar kembali.', 'error');
+        });
     } else {
       audioElRef.current.pause();
       setIsPlaying(false);
@@ -529,6 +548,9 @@ export default function App() {
         setActiveTab('lyrics');
         showToast(`${parsed.length} baris lirik dimuat dari ${file.name}.`);
       };
+      reader.onerror = () => {
+        showToast(`Gagal membaca file lirik "${file.name}".`, 'error');
+      };
       reader.readAsText(file, 'utf-8');
     },
     [showToast]
@@ -549,12 +571,28 @@ export default function App() {
         video.loop = true;
         video.muted = true;
         video.playsInline = true;
+        video.onerror = () => {
+          if (bgVideoRef.current === video) {
+            bgVideoRef.current = null;
+            setCustomBgName(null);
+            setSettings((prev) => ({ ...prev, bgType: 'preset' }));
+          }
+          showToast(`Video background "${file.name}" gagal dimuat.`, 'error');
+        };
         void video.play().catch(() => {});
         bgVideoRef.current = video;
         setSettings((prev) => ({ ...prev, bgType: 'video' }));
         showToast(`Video background dimuat: ${file.name}`);
       } else {
         const img = new Image();
+        img.onerror = () => {
+          if (bgImageRef.current === img) {
+            bgImageRef.current = null;
+            setCustomBgName(null);
+            setSettings((prev) => ({ ...prev, bgType: 'preset' }));
+          }
+          showToast(`Gambar background "${file.name}" gagal dimuat.`, 'error');
+        };
         img.src = url;
         bgImageRef.current = img;
         setSettings((prev) => ({ ...prev, bgType: 'image' }));
@@ -584,6 +622,13 @@ export default function App() {
       const url = URL.createObjectURL(file);
       logoUrlRef.current = url;
       const img = new Image();
+      img.onerror = () => {
+        if (logoImageRef.current === img) {
+          logoImageRef.current = null;
+          setLogoName(null);
+        }
+        showToast(`Gambar logo "${file.name}" gagal dimuat.`, 'error');
+      };
       img.src = url;
       logoImageRef.current = img;
       setLogoName(file.name);
@@ -718,17 +763,39 @@ export default function App() {
     return () => window.cancelAnimationFrame(rafId);
   }, []);
 
-  // Cleanup object URLs & AudioContext on unmount
+  // Cleanup object URLs & AudioContext strictly on unmount (never on recordedUrl changes!)
   useEffect(() => {
     return () => {
-      if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
-      if (bgUrlRef.current) URL.revokeObjectURL(bgUrlRef.current);
-      if (logoUrlRef.current) URL.revokeObjectURL(logoUrlRef.current);
-      if (recordedUrl) URL.revokeObjectURL(recordedUrl);
-      if (recordTimerRef.current !== null) window.clearInterval(recordTimerRef.current);
-      void audioCtxRef.current?.close();
+      if (audioUrlRef.current) {
+        URL.revokeObjectURL(audioUrlRef.current);
+        audioUrlRef.current = null;
+      }
+      if (bgUrlRef.current) {
+        URL.revokeObjectURL(bgUrlRef.current);
+        bgUrlRef.current = null;
+      }
+      if (logoUrlRef.current) {
+        URL.revokeObjectURL(logoUrlRef.current);
+        logoUrlRef.current = null;
+      }
+      if (recordedUrlRef.current) {
+        URL.revokeObjectURL(recordedUrlRef.current);
+        recordedUrlRef.current = null;
+      }
+      if (recordTimerRef.current !== null) {
+        window.clearInterval(recordTimerRef.current);
+        recordTimerRef.current = null;
+      }
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+      if (audioCtxRef.current) {
+        void audioCtxRef.current.close().catch(() => {});
+        audioCtxRef.current = null;
+      }
     };
-  }, [recordedUrl]);
+  }, []);
 
   // Automated one-click MP4 Video Export:
   // Rewinds audio to 00:00 -> records full track -> auto-stops -> converts to universal H.264/AAC MP4 -> auto-downloads
@@ -878,24 +945,33 @@ export default function App() {
           exportResolution,
           'mp4'
         );
+        const webmFilename = buildExportFilename(
+          settingsRef.current.songTitle,
+          exportResolution,
+          'webm'
+        );
         const rawBlob = new Blob(recordChunksRef.current, {
           type: mimeType || 'video/webm',
         });
 
-        const finishAndAutoDownload = (finalBlob: Blob) => {
+        const finishAndAutoDownload = (
+          finalBlob: Blob,
+          filename: string,
+          customToast?: string
+        ) => {
           if (recordedUrlRef.current) {
             URL.revokeObjectURL(recordedUrlRef.current);
           }
           const url = URL.createObjectURL(finalBlob);
           recordedUrlRef.current = url;
-          setRecordedFilename(targetFilename);
+          setRecordedFilename(filename);
           setRecordedUrl(url);
-          triggerAutoDownload(url, targetFilename);
+          triggerAutoDownload(url, filename);
           setAutoDownloaded(true);
-          showToast(`Video ${targetFilename} otomatis diunduh!`);
+          showToast(customToast ?? `Video ${filename} otomatis diunduh!`);
         };
 
-        // Always transcode/mux via FFmpeg when we have the original audio token so music is guaranteed!
+        // Always transcode/mux via FFmpeg when available so universal H.264/AAC MP4 music is guaranteed!
         setIsConverting(true);
         const cleanMime = (rawBlob.type || 'video/webm').split(';')[0].trim() || 'video/webm';
         void (async () => {
@@ -904,7 +980,10 @@ export default function App() {
             audioToken = await uploadPromise;
           }
           if (isNativeMp4 && !audioToken) {
-            finishAndAutoDownload(new Blob(recordChunksRef.current, { type: 'video/mp4' }));
+            finishAndAutoDownload(
+              new Blob(recordChunksRef.current, { type: 'video/mp4' }),
+              targetFilename
+            );
             setIsConverting(false);
             return;
           }
@@ -926,19 +1005,48 @@ export default function App() {
             if (!res.ok) {
               if (isNativeMp4) {
                 // Graceful fallback to native browser MP4 (now with direct mediaDest audio!)
-                finishAndAutoDownload(new Blob(recordChunksRef.current, { type: 'video/mp4' }));
+                finishAndAutoDownload(
+                  new Blob(recordChunksRef.current, { type: 'video/mp4' }),
+                  targetFilename
+                );
                 return;
               }
               const errRes = await safeReadJson<{ error?: string }>(res);
+              const noFfmpegBackend =
+                res.status === 404 ||
+                res.status === 405 ||
+                res.status === 501 ||
+                res.status === 503 ||
+                errRes.isHtml;
+              if (noFfmpegBackend && rawBlob.size > 0) {
+                // Static host (e.g. Netlify without FFmpeg backend): deliver recorded WebM with direct audio
+                finishAndAutoDownload(
+                  rawBlob,
+                  webmFilename,
+                  `Video + musik disimpan sebagai ${webmFilename} (server FFmpeg MP4 belum aktif di hosting ini).`
+                );
+                return;
+              }
               throw new Error(
                 errRes.data?.error || 'Gagal mengonversi rekaman ke format MP4.'
               );
             }
             const mp4Blob = await res.blob();
-            finishAndAutoDownload(new Blob([mp4Blob], { type: 'video/mp4' }));
+            finishAndAutoDownload(new Blob([mp4Blob], { type: 'video/mp4' }), targetFilename);
           } catch (err: unknown) {
             if (isNativeMp4) {
-              finishAndAutoDownload(new Blob(recordChunksRef.current, { type: 'video/mp4' }));
+              finishAndAutoDownload(
+                new Blob(recordChunksRef.current, { type: 'video/mp4' }),
+                targetFilename
+              );
+              return;
+            }
+            if (rawBlob.size > 0) {
+              finishAndAutoDownload(
+                rawBlob,
+                webmFilename,
+                `Video + musik disimpan sebagai ${webmFilename}. Untuk MP4 universal, gunakan Chrome/Edge terbaru atau hubungkan server FFmpeg.`
+              );
               return;
             }
             const msg =
@@ -1115,7 +1223,8 @@ export default function App() {
         activeProjectId={activeCloudProjectId}
         onActiveProjectChange={setActiveCloudProjectId}
         onLoadProject={({ settings: loadedSettings, lyrics: loadedLyrics, projectId }) => {
-          setSettings((prev) => ({ ...prev, ...loadedSettings }));
+          setSettings({ ...DEFAULT_SETTINGS, ...loadedSettings });
+          setActivePresetId(null);
           setLyrics(loadedLyrics);
           setActiveCloudProjectId(projectId);
         }}

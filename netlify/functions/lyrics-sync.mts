@@ -65,7 +65,3 @@ export default async function handler(req: Request): Promise<Response> {
 
   return jsonResponse(result.status, result.body, corsHeaders);
 }
-
-export const config = {
-  path: '/api/lyrics/sync',
-};

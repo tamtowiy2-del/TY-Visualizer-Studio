@@ -1,6 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formatApiErrorMessage, safeReadJson } from './api';
+import {
+  formatApiErrorMessage,
+  getLyricsSyncEndpoints,
+  isRequestSizeError,
+  safeReadJson,
+} from './api';
+
+test('getLyricsSyncEndpoints includes Netlify Functions fallback when same-origin', () => {
+  const endpoints = getLyricsSyncEndpoints();
+  assert.deepEqual(endpoints, ['/api/lyrics/sync', '/.netlify/functions/lyrics-sync']);
+});
+
+test('isRequestSizeError detects HTTP 413 and Gemini tier limit errors', () => {
+  assert.equal(isRequestSizeError(413, 'Payload too large'), true);
+  assert.equal(
+    isRequestSizeError(400, '400 Request size exceeds the allowed limit for your account tier.'),
+    true
+  );
+  assert.equal(isRequestSizeError(400, 'Invalid MIME type'), false);
+});
 
 test('safeReadJson parses valid JSON cleanly', async () => {
   const res = new Response(JSON.stringify({ lrc: '[00:01.00] Halo' }), {
@@ -34,10 +53,10 @@ test('safeReadJson detects Netlify HTML SPA fallback cleanly', async () => {
   assert.equal(parsed.isHtml, true);
   assert.equal(parsed.parseFailed, true);
   const msg = formatApiErrorMessage(parsed, 'Fallback');
-  assert.match(msg, /Netlify Functions/i);
+  assert.match(msg, /Git/i);
 });
 
-test('formatApiErrorMessage maps server error, 413, 504, and 503 clearly', () => {
+test('formatApiErrorMessage maps server error, tier size limit, 413, 504, and 503 clearly', () => {
   assert.equal(
     formatApiErrorMessage(
       {
@@ -51,6 +70,21 @@ test('formatApiErrorMessage maps server error, 413, 504, and 503 clearly', () =>
       'Fallback'
     ),
     'Pesan server asli'
+  );
+
+  assert.match(
+    formatApiErrorMessage(
+      {
+        ok: false,
+        status: 400,
+        data: { error: '400 Request size exceeds the allowed limit for your account tier.' },
+        rawText: '',
+        isHtml: false,
+        parseFailed: false,
+      },
+      'Fallback'
+    ),
+    /kuota akun Gemini/i
   );
 
   assert.match(

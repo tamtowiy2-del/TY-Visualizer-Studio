@@ -44,6 +44,8 @@ export interface LyricsSyncPayload {
   mode?: unknown;
   manualLyrics?: unknown;
   durationSeconds?: unknown;
+  isChunk?: unknown;
+  allowEmpty?: unknown;
 }
 
 export type LyricsSyncResponse =
@@ -60,6 +62,7 @@ export interface LyricsSyncOptions {
     mimeType: string;
     audioBase64: string;
     userPrompt: string;
+    thinkingLevel: 'low' | 'medium';
   }) => Promise<string>;
 }
 
@@ -132,7 +135,15 @@ export async function handleLyricsSyncRequest(
     };
   }
 
-  const { audioBase64, mimeType, mode, manualLyrics, durationSeconds } = payload;
+  const {
+    audioBase64,
+    mimeType,
+    mode,
+    manualLyrics,
+    durationSeconds,
+    isChunk,
+    allowEmpty,
+  } = payload;
 
   if (typeof audioBase64 !== 'string' || audioBase64.length < 16) {
     return {
@@ -184,17 +195,28 @@ export async function handleLyricsSyncRequest(
     };
   }
 
+  const chunked = isChunk === true;
+  const allowEmptyResult = allowEmpty === true;
+  const thinkingLevel: 'low' | 'medium' =
+    chunked || platform === 'netlify' ? 'low' : 'medium';
+
   const durationHint =
     typeof durationSeconds === 'number' &&
     Number.isFinite(durationSeconds) &&
     durationSeconds > 0
-      ? `Durasi total audio adalah sekitar ${Math.round(durationSeconds)} detik.`
+      ? `Durasi ${chunked ? 'segmen audio ini' : 'total audio'} adalah sekitar ${Math.round(durationSeconds)} detik. Gunakan timestamp mulai dari [00:00.00] hingga maksimal [00:${String(Math.min(59, Math.round(durationSeconds))).padStart(2, '0')}.00] bila durasi < 1 menit.`
       : '';
+
+  const chunkNote = chunked
+    ? 'Ini adalah satu segmen audio. Kembalikan HANYA lirik yang benar-benar dinyanyikan di segmen ini dengan timestamp relatif dari [00:00.00]. Jika segmen ini murni musik instrumental tanpa vokal, kembalikan "[00:00.00] ♪" saja.'
+    : '';
 
   const userPrompt =
     syncMode === 'guided'
-      ? `Sinkronkan teks lirik berikut secara sangat presisi PER KATA (Enhanced LRC <mm:ss.xx>) tepat saat vokal penyanyi mulai mengucapkan setiap kata dalam audio ini. Jangan sampai terlambat. Pertahankan ejaan asli, huruf kapital, dan susunan baris pengguna.\n${durationHint}\n\nTEKS LIRIK PENGGUNA:\n${lyricsText}`
-      : `Dengarkan audio ini dengan saksama dari awal hingga akhir, lalu transkripsikan seluruh lirik vokal dengan timestamp Enhanced LRC PER KATA (<mm:ss.xx>) yang sangat sensitif dan tepat pada saat penyanyi mengucapkan setiap kata.\n${durationHint}`;
+      ? chunked
+        ? `Cocokkan HANYA baris lirik dari referensi di bawah ini yang benar-benar terdengar dinyanyikan di dalam segmen audio ini. Gunakan format Enhanced LRC PER KATA (<mm:ss.xx>) relatif dari [00:00.00]. Pertahankan ejaan asli referensi. Jika tidak ada vokal dari referensi di segmen ini, kembalikan "[00:00.00] ♪".\n${durationHint}\n\nTEKS LIRIK REFERENSI LAGU:\n${lyricsText}`
+        : `Sinkronkan teks lirik berikut secara sangat presisi PER KATA (Enhanced LRC <mm:ss.xx>) tepat saat vokal penyanyi mulai mengucapkan setiap kata dalam audio ini. Jangan sampai terlambat. Pertahankan ejaan asli, huruf kapital, dan susunan baris pengguna.\n${durationHint}\n\nTEKS LIRIK PENGGUNA:\n${lyricsText}`
+      : `Dengarkan audio ini dengan saksama dari awal hingga akhir, lalu transkripsikan seluruh lirik vokal dengan timestamp Enhanced LRC PER KATA (<mm:ss.xx>) yang sangat sensitif dan tepat pada saat penyanyi mengucapkan setiap kata.\n${chunkNote}\n${durationHint}`;
 
   try {
     let rawOutput = '';
@@ -206,6 +228,7 @@ export async function handleLyricsSyncRequest(
         mimeType: normalizedMime,
         audioBase64,
         userPrompt,
+        thinkingLevel,
       });
     } else {
       const ai = new GoogleGenAI({
@@ -231,7 +254,7 @@ export async function handleLyricsSyncRequest(
           },
         ],
         generation_config: {
-          thinking_level: 'medium',
+          thinking_level: thinkingLevel,
         },
         store: false,
       });
@@ -240,6 +263,15 @@ export async function handleLyricsSyncRequest(
 
     const lrc = extractLrcLinesOnly(rawOutput);
     if (!lrc) {
+      if (allowEmptyResult) {
+        return {
+          status: 200,
+          body: {
+            lrc: '',
+            mode: syncMode,
+          },
+        };
+      }
       return {
         status: 502,
         body: {
@@ -258,14 +290,18 @@ export async function handleLyricsSyncRequest(
     };
   } catch (err: unknown) {
     const errorObj = err as { status?: number; message?: string };
-    const status =
+    let status =
       typeof errorObj?.status === 'number' && errorObj.status >= 400
         ? errorObj.status
         : 500;
     const rawMessage = errorObj?.message || 'Gagal menghubungi layanan Gemini AI.';
 
     let friendly = rawMessage;
-    if (status === 400 && /API_KEY_INVALID/i.test(rawMessage)) {
+    if (/request size exceeds|payload too large|entity too large|size limit/i.test(rawMessage)) {
+      status = 413;
+      friendly =
+        'Ukuran potongan audio melebihi batas kuota akun Gemini Anda. Sistem akan mencoba ukuran lebih kecil secara otomatis.';
+    } else if (status === 400 && /API_KEY_INVALID/i.test(rawMessage)) {
       friendly =
         platform === 'netlify'
           ? 'Kunci GEMINI_API_KEY di Netlify tidak valid. Periksa kembali nilai di Environment variables lalu redeploy.'

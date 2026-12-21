@@ -148,18 +148,32 @@ export function CloudSyncModal({
     return unsub;
   }, []);
 
+  const formatCloudError = useCallback((err: unknown, fallback: string) => {
+    const raw = err instanceof Error ? err.message : String(err || '');
+    if (/permission[-_ ]denied|missing or insufficient permissions/i.test(raw)) {
+      return 'Akses Firebase ditolak. Pastikan Anda masuk dengan akun Google terverifikasi lalu coba lagi.';
+    }
+    if (/failed[-_ ]precondition|requires an index/i.test(raw)) {
+      return 'Database Firebase sedang menyiapkan indeks. Silakan muat ulang dalam beberapa detik.';
+    }
+    if (/unavailable|network|offline/i.test(raw)) {
+      return 'Koneksi ke Firebase Cloud sedang terputus. Periksa internet Anda lalu coba lagi.';
+    }
+    return fallback;
+  }, []);
+
   const loadProjects = useCallback(async (uid: string) => {
     setLoadingProjects(true);
     setStatusError(null);
     try {
       const items = await listUserProjects(uid);
       setProjects(items);
-    } catch {
-      setStatusError('Gagal memuat proyek tersimpan dari Firebase Cloud.');
+    } catch (err) {
+      setStatusError(formatCloudError(err, 'Gagal memuat proyek tersimpan dari Firebase Cloud.'));
     } finally {
       setLoadingProjects(false);
     }
-  }, []);
+  }, [formatCloudError]);
 
   const loadSpreadsheets = useCallback(async (token: string) => {
     setLoadingSheets(true);
@@ -190,6 +204,20 @@ export function CloudSyncModal({
       void loadSpreadsheets(accessToken);
     }
   }, [open, user, tab, accessToken, loadProjects, loadSpreadsheets]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || confirmRunning) return;
+      if (confirmState) {
+        setConfirmState(null);
+      } else {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, confirmState, confirmRunning, onClose]);
 
   const handleSignIn = async () => {
     setIsSigningIn(true);
@@ -225,8 +253,8 @@ export function CloudSyncModal({
       onActiveProjectChange(id);
       await loadProjects(user.uid);
       showToast(`Proyek "${settings.songTitle}" tersimpan di Cloud!`);
-    } catch {
-      setStatusError('Gagal menyimpan proyek ke Firebase Cloud.');
+    } catch (err) {
+      setStatusError(formatCloudError(err, 'Gagal menyimpan proyek ke Firebase Cloud.'));
     } finally {
       setSavingProject(false);
     }
@@ -240,8 +268,8 @@ export function CloudSyncModal({
       await updateCloudProject(user.uid, activeProjectId, settings, lyrics, selectedSheetId || undefined);
       await loadProjects(user.uid);
       showToast(`Proyek "${settings.songTitle}" diperbarui di Cloud!`);
-    } catch {
-      setStatusError('Gagal memperbarui proyek di Firebase Cloud.');
+    } catch (err) {
+      setStatusError(formatCloudError(err, 'Gagal memperbarui proyek di Firebase Cloud.'));
     } finally {
       setSavingProject(false);
     }
@@ -347,7 +375,7 @@ export function CloudSyncModal({
     if (!accessToken || !selectedSheetId || !selectedTabTitle) return;
     setConfirmState({
       title: `Perbarui isi tab "${selectedTabTitle}"?`,
-      description: `Data lama di rentang A1:C1000 pada spreadsheet "${selectedSheetName || selectedSheetId}" akan diganti dengan ${lyrics.length} baris lirik saat ini.`,
+      description: `Data lama di rentang A1:C2000 pada spreadsheet "${selectedSheetName || selectedSheetId}" akan diganti dengan ${lyrics.length} baris lirik saat ini.`,
       confirmLabel: 'Ya, Perbarui Sheet',
       onConfirm: async () => {
         const metaTab = sheetTabs.find((t) => /metadata/i.test(t.title))?.title;
@@ -410,6 +438,11 @@ export function CloudSyncModal({
       role="dialog"
       aria-modal="true"
       aria-label="Sinkronisasi Cloud dan Google Sheets"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !confirmRunning && !confirmState) {
+          onClose();
+        }
+      }}
     >
       <div className="relative flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[var(--ui-border)] bg-[var(--ui-modal)] text-[var(--ui-text)] shadow-2xl">
         {/* Header */}

@@ -12,6 +12,22 @@ export function getApiUrl(path: string): string {
   return trimmedBase ? `${trimmedBase}${normalizedPath}` : normalizedPath;
 }
 
+/**
+ * Returns candidate endpoints for /api/lyrics/sync.
+ * When VITE_API_BASE_URL is empty (same-origin / Netlify), falls back to the
+ * default Netlify Functions path if /api/lyrics/sync is not rewritten by the host.
+ */
+export function getLyricsSyncEndpoints(): string[] {
+  const rawBase =
+    typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL
+      ? String(import.meta.env.VITE_API_BASE_URL).trim()
+      : '';
+  if (rawBase) {
+    return [getApiUrl('/api/lyrics/sync')];
+  }
+  return ['/api/lyrics/sync', '/.netlify/functions/lyrics-sync'];
+}
+
 export interface SafeJsonResult<T> {
   ok: boolean;
   status: number;
@@ -19,6 +35,13 @@ export interface SafeJsonResult<T> {
   rawText: string;
   isHtml: boolean;
   parseFailed: boolean;
+}
+
+export function isRequestSizeError(status: number, message: string): boolean {
+  if (status === 413) return true;
+  return /request size exceeds|payload too large|entity too large|body.*too large|size limit/i.test(
+    message
+  );
 }
 
 /**
@@ -75,6 +98,9 @@ export function formatApiErrorMessage(
 ): string {
   const serverError = result.data?.error;
   if (typeof serverError === 'string' && serverError.trim()) {
+    if (isRequestSizeError(result.status, serverError)) {
+      return 'Ukuran potongan audio melebihi batas kuota akun Gemini Anda. Coba potong klip audio lebih pendek atau gunakan file MP3 lebih kecil.';
+    }
     return serverError.trim();
   }
 
@@ -87,7 +113,7 @@ export function formatApiErrorMessage(
   }
 
   if (result.status === 404 || result.status === 405 || result.isHtml) {
-    return 'Endpoint Transkripsi AI (/api/lyrics/sync) belum aktif di server hosting. Pastikan Netlify Functions sudah ter-deploy dan GEMINI_API_KEY diatur di Environment variables.';
+    return 'Endpoint Transkripsi AI (/api/lyrics/sync) belum aktif di server hosting. Deploy Netlify melalui Git (agar folder netlify/functions ikut ter-build) dan pastikan GEMINI_API_KEY diatur di Environment variables.';
   }
 
   if (result.status === 503) {

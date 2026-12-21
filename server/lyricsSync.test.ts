@@ -56,15 +56,26 @@ test('handleLyricsSyncRequest validates API key, payload size, MIME type, and gu
   assert.equal(tooBig.status, 413);
 });
 
-test('handleLyricsSyncRequest returns structured LRC on success and 502 on empty AI output', async () => {
+test('handleLyricsSyncRequest returns structured LRC, handles chunk flags, and normalizes tier size errors to 413', async () => {
+  let seenThinkingLevel = '';
   const ok = await handleLyricsSyncRequest(
-    { audioBase64: SAMPLE_B64, mimeType: 'audio/mp3', mode: 'transcribe', durationSeconds: 95 },
+    {
+      audioBase64: SAMPLE_B64,
+      mimeType: 'audio/mp3',
+      mode: 'transcribe',
+      durationSeconds: 24,
+      isChunk: true,
+    },
     {
       apiKey: 'test-key',
-      createInteraction: async () => '```lrc\n[00:01.20] <00:01.20>Kau <00:01.60>pergi\n```',
+      createInteraction: async ({ thinkingLevel }) => {
+        seenThinkingLevel = thinkingLevel;
+        return '```lrc\n[00:01.20] <00:01.20>Kau <00:01.60>pergi\n```';
+      },
     }
   );
   assert.equal(ok.status, 200);
+  assert.equal(seenThinkingLevel, 'low');
   assert.deepEqual(ok.body, {
     lrc: '[00:01.20] <00:01.20>Kau <00:01.60>pergi',
     mode: 'transcribe',
@@ -78,6 +89,29 @@ test('handleLyricsSyncRequest returns structured LRC on success and 502 on empty
     }
   );
   assert.equal(empty.status, 502);
+
+  const emptyAllowed = await handleLyricsSyncRequest(
+    { audioBase64: SAMPLE_B64, mimeType: 'audio/mpeg', allowEmpty: true, isChunk: true },
+    {
+      apiKey: 'test-key',
+      createInteraction: async () => '   ',
+    }
+  );
+  assert.equal(emptyAllowed.status, 200);
+  assert.deepEqual(emptyAllowed.body, { lrc: '', mode: 'transcribe' });
+
+  const tierLimit = await handleLyricsSyncRequest(
+    { audioBase64: SAMPLE_B64, mimeType: 'audio/wav' },
+    {
+      apiKey: 'test-key',
+      createInteraction: async () => {
+        const err = new Error('400 Request size exceeds the allowed limit for your account tier.') as Error & { status: number };
+        err.status = 400;
+        throw err;
+      },
+    }
+  );
+  assert.equal(tierLimit.status, 413);
 });
 
 test('resolveCorsHeaders handles allowlist and open defaults', () => {

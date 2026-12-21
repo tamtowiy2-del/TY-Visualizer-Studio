@@ -12,9 +12,16 @@ import {
   where,
   type Timestamp,
 } from 'firebase/firestore';
-import type { LyricLine, VisualizerSettings } from '../types/studio';
+import type { AspectRatio, LyricLine, VisualizerSettings } from '../types/studio';
+import {
+  isMissingFirestoreIndexError,
+  sanitizeSettingsForCloud,
+  sortProjectsByUpdatedDesc,
+} from '../utils/cloudHelpers';
 import { serializeLrc } from '../utils/lrc';
 import { db, handleFirestoreError, OperationType } from './firebase';
+
+export { sanitizeSettingsForCloud, sortProjectsByUpdatedDesc };
 
 export interface SavedCloudProject {
   id: string;
@@ -23,12 +30,12 @@ export interface SavedCloudProject {
   artist: string;
   lrcText: string;
   settings: VisualizerSettings;
-  aspectRatio: '16:9' | '9:16' | '1:1';
+  aspectRatio: AspectRatio;
   visualizerMode: string;
   lyricCount: number;
   spreadsheetId?: string;
-  createdAt?: Timestamp | null;
-  updatedAt?: Timestamp | null;
+  createdAt?: Timestamp | { toMillis?: () => number; seconds?: number } | null;
+  updatedAt?: Timestamp | { toMillis?: () => number; seconds?: number } | null;
 }
 
 const MAX_TITLE_LEN = 140;
@@ -39,15 +46,6 @@ const MAX_ID_LEN = 128;
 function sanitizeProjectId(raw: string): string {
   const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, MAX_ID_LEN);
   return cleaned || `proj-${Date.now().toString(36)}`;
-}
-
-function sanitizeSettingsSnapshot(settings: VisualizerSettings): VisualizerSettings {
-  return {
-    ...settings,
-    songTitle: (settings.songTitle || '').slice(0, MAX_TITLE_LEN),
-    artistName: (settings.artistName || '').slice(0, MAX_ARTIST_LEN),
-    watermark: (settings.watermark || '').slice(0, 80),
-  };
 }
 
 export async function listUserProjects(userId: string): Promise<SavedCloudProject[]> {
@@ -65,6 +63,23 @@ export async function listUserProjects(userId: string): Promise<SavedCloudProjec
       ...(d.data() as Omit<SavedCloudProject, 'id'>),
     }));
   } catch (err) {
+    if (isMissingFirestoreIndexError(err)) {
+      try {
+        const fallbackQuery = query(
+          collection(db, path),
+          where('ownerId', '==', userId),
+          limit(100)
+        );
+        const fallbackSnap = await getDocs(fallbackQuery);
+        const items = fallbackSnap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<SavedCloudProject, 'id'>),
+        }));
+        return sortProjectsByUpdatedDesc(items).slice(0, 50);
+      } catch (fallbackErr) {
+        handleFirestoreError(fallbackErr, OperationType.LIST, path);
+      }
+    }
     handleFirestoreError(err, OperationType.LIST, path);
   }
 }
@@ -75,10 +90,14 @@ export async function saveNewCloudProject(
   lyrics: LyricLine[],
   spreadsheetId?: string
 ): Promise<string> {
-  const projectId = sanitizeProjectId(`proj-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`);
+  const projectId = sanitizeProjectId(
+    `proj-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
+  );
   const path = `users/${userId}/projects/${projectId}`;
-  const safeSettings = sanitizeSettingsSnapshot(settings);
-  const title = (safeSettings.songTitle || 'Proyek Tanpa Judul').trim().slice(0, MAX_TITLE_LEN) || 'Proyek Tanpa Judul';
+  const safeSettings = sanitizeSettingsForCloud(settings);
+  const title =
+    (safeSettings.songTitle || 'Proyek Tanpa Judul').trim().slice(0, MAX_TITLE_LEN) ||
+    'Proyek Tanpa Judul';
   const lrcText = serializeLrc(lyrics).slice(0, MAX_LRC_LEN);
 
   const payload: Record<string, unknown> = {
@@ -89,12 +108,12 @@ export async function saveNewCloudProject(
     settings: safeSettings,
     aspectRatio: safeSettings.aspectRatio,
     visualizerMode: safeSettings.mode.slice(0, 40),
-    lyricCount: Math.min(5000, lyrics.length),
+    lyricCount: Math.min(5000, Math.max(0, lyrics.length)),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
-  if (spreadsheetId) {
-    payload.spreadsheetId = spreadsheetId.slice(0, MAX_ID_LEN);
+  if (spreadsheetId && spreadsheetId.trim()) {
+    payload.spreadsheetId = spreadsheetId.trim().slice(0, MAX_ID_LEN);
   }
 
   try {
@@ -114,8 +133,10 @@ export async function updateCloudProject(
 ): Promise<void> {
   const safeProjectId = sanitizeProjectId(projectId);
   const path = `users/${userId}/projects/${safeProjectId}`;
-  const safeSettings = sanitizeSettingsSnapshot(settings);
-  const title = (safeSettings.songTitle || 'Proyek Tanpa Judul').trim().slice(0, MAX_TITLE_LEN) || 'Proyek Tanpa Judul';
+  const safeSettings = sanitizeSettingsForCloud(settings);
+  const title =
+    (safeSettings.songTitle || 'Proyek Tanpa Judul').trim().slice(0, MAX_TITLE_LEN) ||
+    'Proyek Tanpa Judul';
   const lrcText = serializeLrc(lyrics).slice(0, MAX_LRC_LEN);
 
   const payload: Record<string, unknown> = {
@@ -125,11 +146,11 @@ export async function updateCloudProject(
     settings: safeSettings,
     aspectRatio: safeSettings.aspectRatio,
     visualizerMode: safeSettings.mode.slice(0, 40),
-    lyricCount: Math.min(5000, lyrics.length),
+    lyricCount: Math.min(5000, Math.max(0, lyrics.length)),
     updatedAt: serverTimestamp(),
   };
-  if (spreadsheetId) {
-    payload.spreadsheetId = spreadsheetId.slice(0, MAX_ID_LEN);
+  if (spreadsheetId && spreadsheetId.trim()) {
+    payload.spreadsheetId = spreadsheetId.trim().slice(0, MAX_ID_LEN);
   }
 
   try {
