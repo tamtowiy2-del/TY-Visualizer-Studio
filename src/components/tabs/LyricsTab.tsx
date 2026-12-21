@@ -35,6 +35,7 @@ import {
 } from '../../utils/api';
 import {
   arrayBufferToBase64,
+  CHUNK_BITS_PER_SAMPLE,
   decodeAudioFileToMonoPcm,
   downsampleMonoSamples,
   encodeMonoPcmWav,
@@ -227,7 +228,7 @@ export function LyricsTab({
       if (chunk.isSilent) return [];
 
       const encodeAndPost = async (samples: Float32Array, sampleRate: number) => {
-        const wavBuffer = encodeMonoPcmWav(samples, sampleRate, 8);
+        const wavBuffer = encodeMonoPcmWav(samples, sampleRate, CHUNK_BITS_PER_SAMPLE);
         const audioBase64 = arrayBufferToBase64(wavBuffer);
         return postSyncPayload({
           audioBase64,

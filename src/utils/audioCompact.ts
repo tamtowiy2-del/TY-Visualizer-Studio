@@ -5,10 +5,11 @@ import type { LyricLine } from '../types/studio';
 export const TIER_SAFE_CHUNK_BYTES = Math.floor(320 * 1024);
 export const NETLIFY_SAFE_AUDIO_BYTES = Math.floor(3.5 * 1024 * 1024);
 
-export const PRIMARY_CHUNK_SAMPLE_RATE = 12000;
+export const PRIMARY_CHUNK_SAMPLE_RATE = 8000;
 export const FALLBACK_CHUNK_SAMPLE_RATE = 8000;
-export const PRIMARY_CHUNK_DURATION_SECONDS = 24;
-export const FALLBACK_CHUNK_DURATION_SECONDS = 12;
+export const PRIMARY_CHUNK_DURATION_SECONDS = 18;
+export const FALLBACK_CHUNK_DURATION_SECONDS = 9;
+export const CHUNK_BITS_PER_SAMPLE: 8 | 16 = 16;
 
 export interface WavTargetProfile {
   sampleRate: number;
@@ -17,9 +18,8 @@ export interface WavTargetProfile {
 
 const WAV_PROFILES: WavTargetProfile[] = [
   { sampleRate: 16000, bitsPerSample: 16 },
-  { sampleRate: 16000, bitsPerSample: 8 },
-  { sampleRate: 12000, bitsPerSample: 8 },
-  { sampleRate: 8000, bitsPerSample: 8 },
+  { sampleRate: 12000, bitsPerSample: 16 },
+  { sampleRate: 8000, bitsPerSample: 16 },
 ];
 
 export interface AudioPcmChunk {

@@ -106,6 +106,98 @@ export function resolveCorsHeaders(
   return headers;
 }
 
+export interface UpstreamErrorDetails {
+  status: number;
+  message: string;
+  reasons: string[];
+  grpcStatus: string;
+}
+
+/**
+ * Extracts the real Google API error message, HTTP status, gRPC status, and
+ * ErrorInfo reasons from @google/genai SDK errors. In @google/genai 2.x,
+ * `err.message` is often just `400 API error occurred: {"httpMeta":{...}}`
+ * while the real JSON error array/object resides in `err.body` (or `err.cause.body`).
+ */
+export function extractUpstreamErrorDetails(err: unknown): UpstreamErrorDetails {
+  const errObj = (err && typeof err === 'object' ? err : {}) as {
+    status?: number;
+    statusCode?: number;
+    message?: string;
+    body?: unknown;
+    cause?: { body?: unknown; statusCode?: number; status?: number };
+  };
+
+  let status =
+    typeof errObj.status === 'number' && errObj.status >= 400
+      ? errObj.status
+      : typeof errObj.statusCode === 'number' && errObj.statusCode >= 400
+        ? errObj.statusCode
+        : typeof errObj.cause?.statusCode === 'number' && errObj.cause.statusCode >= 400
+          ? errObj.cause.statusCode
+          : 500;
+
+  let message =
+    typeof errObj.message === 'string' && errObj.message.trim()
+      ? errObj.message.trim()
+      : 'Gagal menghubungi layanan Gemini AI.';
+  let grpcStatus = '';
+  const reasons: string[] = [];
+
+  const rawBody = errObj.body ?? errObj.cause?.body;
+  let parsedBody: unknown = null;
+  if (typeof rawBody === 'string' && rawBody.trim()) {
+    try {
+      parsedBody = JSON.parse(rawBody);
+    } catch {
+      parsedBody = null;
+    }
+  } else if (rawBody && typeof rawBody === 'object') {
+    parsedBody = rawBody;
+  }
+
+  const candidate = Array.isArray(parsedBody) ? parsedBody[0] : parsedBody;
+  if (candidate && typeof candidate === 'object') {
+    const inner = ((candidate as { error?: unknown }).error ?? candidate) as {
+      code?: number;
+      status?: string;
+      message?: string;
+      details?: Array<{ reason?: string }>;
+    };
+
+    if (typeof inner.code === 'number' && inner.code >= 400) {
+      status = inner.code;
+    }
+    if (typeof inner.status === 'string' && inner.status.trim()) {
+      grpcStatus = inner.status.trim();
+    }
+    if (typeof inner.message === 'string' && inner.message.trim()) {
+      message = inner.message.trim();
+    }
+    if (Array.isArray(inner.details)) {
+      for (const detail of inner.details) {
+        if (detail && typeof detail.reason === 'string' && detail.reason.trim()) {
+          reasons.push(detail.reason.trim());
+        }
+      }
+    }
+  }
+
+  // Strip useless empty httpMeta blobs emitted by @google/genai when body wasn't parsed
+  if (/API error occurred:\s*\{"httpMeta"/i.test(message)) {
+    message = `Permintaan ke Gemini API ditolak (HTTP ${status}).`;
+  }
+
+  const safeMessage = message.replace(/AIza[A-Za-z0-9_-]{8,}/g, '[REDACTED_KEY]');
+
+  return {
+    status,
+    message: safeMessage,
+    reasons,
+    grpcStatus,
+  };
+}
+
 export async function handleLyricsSyncRequest(
   payload: LyricsSyncPayload | null | undefined,
   options: LyricsSyncOptions = {}
@@ -290,40 +382,45 @@ export async function handleLyricsSyncRequest(
       },
     };
   } catch (err: unknown) {
-    const errorObj = err as { status?: number; message?: string };
-    let status =
-      typeof errorObj?.status === 'number' && errorObj.status >= 400
-        ? errorObj.status
-        : 500;
-    const rawMessage = errorObj?.message || 'Gagal menghubungi layanan Gemini AI.';
-
-    const safeRawMessage = rawMessage.replace(/AIza[A-Za-z0-9_-]{8,}/g, '[REDACTED_KEY]');
+    const details = extractUpstreamErrorDetails(err);
+    let status = details.status;
+    const safeRawMessage = details.message;
+    const signalText = [
+      safeRawMessage,
+      details.grpcStatus,
+      ...details.reasons,
+    ]
+      .filter(Boolean)
+      .join(' ');
 
     let friendly = safeRawMessage;
-    if (/request size exceeds|payload too large|entity too large|size limit/i.test(safeRawMessage)) {
+    if (/request size exceeds|payload too large|entity too large|size limit/i.test(signalText)) {
       status = 413;
       friendly =
         'Ukuran potongan audio melebihi batas kuota akun Gemini Anda. Sistem akan mencoba ukuran lebih kecil secara otomatis.';
-    } else if (status === 400 && /API_KEY_INVALID/i.test(safeRawMessage)) {
+    } else if (
+      status === 401 ||
+      /UNAUTHENTICATED|ACCESS_TOKEN_TYPE_UNSUPPORTED|API_KEY_INVALID/i.test(signalText)
+    ) {
       friendly =
         platform === 'netlify'
-          ? 'Kunci GEMINI_API_KEY di Netlify tidak valid. Periksa kembali nilai di Environment variables (tanpa spasi/tanda kutip) lalu redeploy.'
+          ? 'Kunci GEMINI_API_KEY di Netlify tidak valid atau formatnya salah. Pastikan memakai API key dari Google AI Studio (tanpa spasi/tanda kutip) lalu redeploy.'
           : 'Kunci Gemini API tidak valid. Periksa pengaturan di panel Settings > Secrets.';
-    } else if (status === 403 || /PERMISSION_DENIED/i.test(safeRawMessage)) {
-      if (/HTTP_REFERRER|referrer/i.test(safeRawMessage)) {
+    } else if (status === 403 || /PERMISSION_DENIED/i.test(signalText)) {
+      if (/HTTP_REFERRER|referrer/i.test(signalText)) {
         friendly =
           platform === 'netlify'
             ? 'GEMINI_API_KEY diblokir oleh pembatasan HTTP Referrer. Karena dipakai di Netlify Functions (server-side), ubah Application restrictions ke "None" di Google Cloud Console.'
             : 'Kunci Gemini API diblokir oleh pembatasan HTTP Referrer. Ubah Application restrictions ke "None" di Google Cloud Console.';
-      } else if (/leaked/i.test(safeRawMessage)) {
+      } else if (/leaked/i.test(signalText)) {
         friendly =
           platform === 'netlify'
             ? 'GEMINI_API_KEY ini dinonaktifkan Google karena terdeteksi bocor (leaked). Buat kunci baru di Google AI Studio, perbarui di Environment variables Netlify, lalu redeploy.'
             : 'Kunci Gemini API ini dinonaktifkan karena terdeteksi bocor (leaked). Buat kunci baru di Settings > Secrets.';
-      } else if (/SERVICE_BLOCKED|not been used|disabled|API_KEY_SERVICE/i.test(safeRawMessage)) {
+      } else if (/SERVICE_BLOCKED|not been used|disabled|API_KEY_SERVICE/i.test(signalText)) {
         friendly =
           'Generative Language API belum diaktifkan atau diblokir oleh API restrictions pada kunci ini. Aktifkan dan izinkan "Generative Language API" di Google Cloud Console.';
-      } else if (/location|region|country/i.test(safeRawMessage)) {
+      } else if (/location|region|country/i.test(signalText)) {
         friendly =
           'Layanan Gemini API tidak tersedia untuk region server ini.';
       } else {
@@ -332,12 +429,17 @@ export async function handleLyricsSyncRequest(
             ? 'Akses ke Gemini API ditolak (403). Di Google Cloud Console, pastikan Application restrictions diatur ke "None", Generative Language API aktif & diizinkan, lalu perbarui GEMINI_API_KEY di Netlify dan redeploy.'
             : 'Akses ke Gemini API ditolak (403). Periksa izin kunci API pada panel Settings > Secrets.';
       }
-    } else if (status === 429 || /RESOURCE_EXHAUSTED/i.test(safeRawMessage)) {
+    } else if (status === 429 || /RESOURCE_EXHAUSTED/i.test(signalText)) {
       friendly =
         'Kuota Gemini API sedang penuh (429). Tunggu beberapa saat lalu coba kembali.';
+    } else if (status === 400) {
+      friendly = `Permintaan audio ditolak Gemini API (400): ${safeRawMessage}`;
     }
 
-    console.error(`[lyrics/sync:${platform}] Error:`, safeRawMessage);
+    console.error(
+      `[lyrics/sync:${platform}] Error (${status}${details.reasons.length ? ` ${details.reasons.join(',')}` : ''}):`,
+      safeRawMessage
+    );
     return {
       status,
       body: { error: friendly },

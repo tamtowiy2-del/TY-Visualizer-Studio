@@ -12,23 +12,23 @@ import {
   sliceSamplesIntoChunks,
 } from './audioCompact';
 
-test('selectWavProfileForDuration chooses highest quality fitting inside Netlify budget', () => {
+test('selectWavProfileForDuration chooses highest quality 16-bit PCM fitting inside Netlify budget', () => {
   // 60s at 16kHz 16-bit mono = ~1.92 MB -> fits comfortably
   assert.deepEqual(selectWavProfileForDuration(60, NETLIFY_SAFE_AUDIO_BYTES), {
     sampleRate: 16000,
     bitsPerSample: 16,
   });
 
-  // 180s (3 min): 16kHz 16-bit (~5.76 MB) too big, 16kHz 8-bit (~2.88 MB) fits
-  assert.deepEqual(selectWavProfileForDuration(180, NETLIFY_SAFE_AUDIO_BYTES), {
-    sampleRate: 16000,
-    bitsPerSample: 8,
+  // 140s: 16kHz 16-bit (~4.48 MB) too big, 12kHz 16-bit (~3.36 MB) fits
+  assert.deepEqual(selectWavProfileForDuration(140, NETLIFY_SAFE_AUDIO_BYTES), {
+    sampleRate: 12000,
+    bitsPerSample: 16,
   });
 
-  // 360s (6 min): 8kHz 8-bit (~2.88 MB) fits
-  assert.deepEqual(selectWavProfileForDuration(360, NETLIFY_SAFE_AUDIO_BYTES), {
+  // 200s: 8kHz 16-bit (~3.20 MB) fits
+  assert.deepEqual(selectWavProfileForDuration(200, NETLIFY_SAFE_AUDIO_BYTES), {
     sampleRate: 8000,
-    bitsPerSample: 8,
+    bitsPerSample: 16,
   });
 });
 

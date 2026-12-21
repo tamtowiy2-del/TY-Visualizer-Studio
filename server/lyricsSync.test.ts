@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   extractLrcLinesOnly,
+  extractUpstreamErrorDetails,
   handleLyricsSyncRequest,
   NETLIFY_MAX_INLINE_BYTES,
   normalizeMimeType,
@@ -232,4 +233,61 @@ test('handleLyricsSyncRequest diagnoses 403 reasons accurately and never leaks k
   assert.equal(apiBlockedErr.status, 403);
   assert.ok('error' in apiBlockedErr.body && /Generative Language API/i.test(apiBlockedErr.body.error));
 });
+
+test('extractUpstreamErrorDetails parses real Google error JSON from @google/genai err.body instead of httpMeta', async () => {
+  const details = extractUpstreamErrorDetails({
+    status: 400,
+    message: '400 API error occurred: {"httpMeta":{"response":{},"request":{}}}',
+    body: JSON.stringify([
+      {
+        error: {
+          code: 400,
+          message: 'API key not valid. Please pass a valid API key. AIzaSyRealSecret999',
+          status: 'INVALID_ARGUMENT',
+          details: [{ reason: 'API_KEY_INVALID' }],
+        },
+      },
+    ]),
+  });
+  assert.equal(details.status, 400);
+  assert.equal(details.grpcStatus, 'INVALID_ARGUMENT');
+  assert.deepEqual(details.reasons, ['API_KEY_INVALID']);
+  assert.doesNotMatch(details.message, /httpMeta/);
+  assert.doesNotMatch(details.message, /AIzaSy/);
+
+  const fallback = extractUpstreamErrorDetails({
+    status: 400,
+    message: '400 API error occurred: {"httpMeta":{"response":{},"request":{}}}',
+  });
+  assert.doesNotMatch(fallback.message, /httpMeta/);
+
+  const invalidKeyRes = await handleLyricsSyncRequest(
+    { audioBase64: SAMPLE_B64, mimeType: 'audio/wav' },
+    {
+      apiKey: 'test-key',
+      platform: 'netlify',
+      createInteraction: async () => {
+        const err = new Error('400 API error occurred: {"httpMeta":{"response":{},"request":{}}}') as Error & {
+          status: number;
+          body: string;
+        };
+        err.status = 400;
+        err.body = JSON.stringify([
+          {
+            error: {
+              code: 400,
+              message: 'API key not valid.',
+              status: 'INVALID_ARGUMENT',
+              details: [{ reason: 'API_KEY_INVALID' }],
+            },
+          },
+        ]);
+        throw err;
+      },
+    }
+  );
+  assert.equal(invalidKeyRes.status, 400);
+  assert.ok('error' in invalidKeyRes.body && /tidak valid/i.test(invalidKeyRes.body.error));
+});
+
 
