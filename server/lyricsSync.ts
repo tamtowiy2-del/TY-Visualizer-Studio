@@ -112,7 +112,8 @@ export async function handleLyricsSyncRequest(
 ): Promise<LyricsSyncResponse> {
   const platform = options.platform ?? 'server';
   const maxInlineBytes = options.maxInlineBytes ?? DEFAULT_MAX_INLINE_BYTES;
-  const apiKey = options.apiKey ?? process.env.GEMINI_API_KEY;
+  const rawApiKey = options.apiKey ?? process.env.GEMINI_API_KEY ?? '';
+  const apiKey = rawApiKey.trim().replace(/^['"]|['"]$/g, '').trim();
 
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
     return {
@@ -296,27 +297,47 @@ export async function handleLyricsSyncRequest(
         : 500;
     const rawMessage = errorObj?.message || 'Gagal menghubungi layanan Gemini AI.';
 
-    let friendly = rawMessage;
-    if (/request size exceeds|payload too large|entity too large|size limit/i.test(rawMessage)) {
+    const safeRawMessage = rawMessage.replace(/AIza[A-Za-z0-9_-]{8,}/g, '[REDACTED_KEY]');
+
+    let friendly = safeRawMessage;
+    if (/request size exceeds|payload too large|entity too large|size limit/i.test(safeRawMessage)) {
       status = 413;
       friendly =
         'Ukuran potongan audio melebihi batas kuota akun Gemini Anda. Sistem akan mencoba ukuran lebih kecil secara otomatis.';
-    } else if (status === 400 && /API_KEY_INVALID/i.test(rawMessage)) {
+    } else if (status === 400 && /API_KEY_INVALID/i.test(safeRawMessage)) {
       friendly =
         platform === 'netlify'
-          ? 'Kunci GEMINI_API_KEY di Netlify tidak valid. Periksa kembali nilai di Environment variables lalu redeploy.'
+          ? 'Kunci GEMINI_API_KEY di Netlify tidak valid. Periksa kembali nilai di Environment variables (tanpa spasi/tanda kutip) lalu redeploy.'
           : 'Kunci Gemini API tidak valid. Periksa pengaturan di panel Settings > Secrets.';
-    } else if (status === 403 || /PERMISSION_DENIED/i.test(rawMessage)) {
-      friendly =
-        platform === 'netlify'
-          ? 'Akses ke Gemini API ditolak. Periksa izin GEMINI_API_KEY pada Environment variables Netlify.'
-          : 'Akses ke Gemini API ditolak. Periksa izin kunci API pada panel Settings > Secrets.';
-    } else if (status === 429 || /RESOURCE_EXHAUSTED/i.test(rawMessage)) {
+    } else if (status === 403 || /PERMISSION_DENIED/i.test(safeRawMessage)) {
+      if (/HTTP_REFERRER|referrer/i.test(safeRawMessage)) {
+        friendly =
+          platform === 'netlify'
+            ? 'GEMINI_API_KEY diblokir oleh pembatasan HTTP Referrer. Karena dipakai di Netlify Functions (server-side), ubah Application restrictions ke "None" di Google Cloud Console.'
+            : 'Kunci Gemini API diblokir oleh pembatasan HTTP Referrer. Ubah Application restrictions ke "None" di Google Cloud Console.';
+      } else if (/leaked/i.test(safeRawMessage)) {
+        friendly =
+          platform === 'netlify'
+            ? 'GEMINI_API_KEY ini dinonaktifkan Google karena terdeteksi bocor (leaked). Buat kunci baru di Google AI Studio, perbarui di Environment variables Netlify, lalu redeploy.'
+            : 'Kunci Gemini API ini dinonaktifkan karena terdeteksi bocor (leaked). Buat kunci baru di Settings > Secrets.';
+      } else if (/SERVICE_BLOCKED|not been used|disabled|API_KEY_SERVICE/i.test(safeRawMessage)) {
+        friendly =
+          'Generative Language API belum diaktifkan atau diblokir oleh API restrictions pada kunci ini. Aktifkan dan izinkan "Generative Language API" di Google Cloud Console.';
+      } else if (/location|region|country/i.test(safeRawMessage)) {
+        friendly =
+          'Layanan Gemini API tidak tersedia untuk region server ini.';
+      } else {
+        friendly =
+          platform === 'netlify'
+            ? 'Akses ke Gemini API ditolak (403). Di Google Cloud Console, pastikan Application restrictions diatur ke "None", Generative Language API aktif & diizinkan, lalu perbarui GEMINI_API_KEY di Netlify dan redeploy.'
+            : 'Akses ke Gemini API ditolak (403). Periksa izin kunci API pada panel Settings > Secrets.';
+      }
+    } else if (status === 429 || /RESOURCE_EXHAUSTED/i.test(safeRawMessage)) {
       friendly =
         'Kuota Gemini API sedang penuh (429). Tunggu beberapa saat lalu coba kembali.';
     }
 
-    console.error(`[lyrics/sync:${platform}] Error:`, rawMessage);
+    console.error(`[lyrics/sync:${platform}] Error:`, safeRawMessage);
     return {
       status,
       body: { error: friendly },

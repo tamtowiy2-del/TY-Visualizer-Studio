@@ -177,3 +177,59 @@ test('Netlify function always returns valid JSON responses (never empty body on 
     else process.env.GEMINI_API_KEY = prevKey;
   }
 });
+
+test('handleLyricsSyncRequest diagnoses 403 reasons accurately and never leaks key fragments', async () => {
+  const quotedEmpty = await handleLyricsSyncRequest(
+    { audioBase64: SAMPLE_B64, mimeType: 'audio/mpeg' },
+    { apiKey: '  ""  ', platform: 'netlify' }
+  );
+  assert.equal(quotedEmpty.status, 503);
+
+  const referrerErr = await handleLyricsSyncRequest(
+    { audioBase64: SAMPLE_B64, mimeType: 'audio/mpeg' },
+    {
+      apiKey: ' "test-key" ',
+      platform: 'netlify',
+      createInteraction: async () => {
+        const err = new Error('403 API_KEY_HTTP_REFERRER_BLOCKED AIzaSySecret123456') as Error & { status: number };
+        err.status = 403;
+        throw err;
+      },
+    }
+  );
+  assert.equal(referrerErr.status, 403);
+  assert.ok('error' in referrerErr.body);
+  assert.match(referrerErr.body.error, /HTTP Referrer/i);
+  assert.doesNotMatch(referrerErr.body.error, /AIzaSy/);
+
+  const leakedErr = await handleLyricsSyncRequest(
+    { audioBase64: SAMPLE_B64, mimeType: 'audio/mpeg' },
+    {
+      apiKey: 'test-key',
+      platform: 'netlify',
+      createInteraction: async () => {
+        const err = new Error('403 PERMISSION_DENIED: Your API key was reported as leaked.') as Error & { status: number };
+        err.status = 403;
+        throw err;
+      },
+    }
+  );
+  assert.equal(leakedErr.status, 403);
+  assert.ok('error' in leakedErr.body && /leaked|bocor/i.test(leakedErr.body.error));
+
+  const apiBlockedErr = await handleLyricsSyncRequest(
+    { audioBase64: SAMPLE_B64, mimeType: 'audio/mpeg' },
+    {
+      apiKey: 'test-key',
+      platform: 'netlify',
+      createInteraction: async () => {
+        const err = new Error('403 API_KEY_SERVICE_BLOCKED') as Error & { status: number };
+        err.status = 403;
+        throw err;
+      },
+    }
+  );
+  assert.equal(apiBlockedErr.status, 403);
+  assert.ok('error' in apiBlockedErr.body && /Generative Language API/i.test(apiBlockedErr.body.error));
+});
+
