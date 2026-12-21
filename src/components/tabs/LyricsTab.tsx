@@ -27,7 +27,8 @@ import {
   serializeLrc,
   updateLyricLine,
 } from '../../utils/lrc';
-import { getApiUrl } from '../../utils/api';
+import { formatApiErrorMessage, getApiUrl, safeReadJson } from '../../utils/api';
+import { prepareAudioForLyricsSync } from '../../utils/audioCompact';
 import { FONT_OPTIONS, LYRIC_ANIMATION_OPTIONS } from '../../utils/presets';
 import {
   ColorSwatchInput,
@@ -138,18 +139,6 @@ export function LyricsTab({
     onLyricsChange(lines);
   };
 
-  const fileToBase64 = (file: File): Promise<string> =>
-    new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const result = typeof reader.result === 'string' ? reader.result : '';
-        const commaIndex = result.indexOf(',');
-        resolve(commaIndex >= 0 ? result.slice(commaIndex + 1) : result);
-      };
-      reader.onerror = () => reject(new Error('Gagal membaca file audio.'));
-      reader.readAsDataURL(file);
-    });
-
   const handleAiSync = async () => {
     setAiError(null);
     setAiStatus(null);
@@ -161,9 +150,9 @@ export function LyricsTab({
       return;
     }
 
-    if (audioFile.size > 18 * 1024 * 1024) {
+    if (audioFile.size > 50 * 1024 * 1024) {
       setAiError(
-        'Ukuran file audio melebihi batas 18 MB. Kompres audio ke MP3 128kbps atau gunakan potongan lagu terlebih dahulu.'
+        'Ukuran file audio melebihi batas 50 MB. Kompres audio ke MP3 128kbps atau gunakan potongan lagu terlebih dahulu.'
       );
       return;
     }
@@ -171,35 +160,45 @@ export function LyricsTab({
     const manualText = rawInput.trim() || serializeLrc(lyrics);
     if (syncMode === 'guided' && !manualText) {
       setAiError(
-        'Tempel teks lirik Anda di kotak editor terlebih dahulu untuk mode "Sinkronkan Lirik Saya".'
+        'Tempel teks lirik Anda di kotak editor terlebih dahulu untuk mode "Sinkronkan Lirik".'
       );
       return;
     }
 
     setIsSyncing(true);
     try {
-      setAiStatus('Mengonversi audio...');
-      const audioBase64 = await fileToBase64(audioFile);
+      setAiStatus(
+        audioFile.size > 3.5 * 1024 * 1024
+          ? 'Mengoptimalkan ukuran audio agar cepat diproses...'
+          : 'Menyiapkan audio...'
+      );
+      const { audioBase64, mimeType, compressed } = await prepareAudioForLyricsSync(audioFile);
 
-      setAiStatus('Menganalisis vokal dengan Gemini AI...');
+      setAiStatus(
+        compressed
+          ? 'Audio dioptimalkan. Menganalisis vokal dengan Gemini AI...'
+          : 'Menganalisis vokal dengan Gemini AI...'
+      );
       const res = await fetch(getApiUrl('/api/lyrics/sync'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           audioBase64,
-          mimeType: audioFile.type || 'audio/mpeg',
+          mimeType,
           mode: syncMode,
           manualLyrics: syncMode === 'guided' ? manualText : undefined,
           durationSeconds: audioSource.duration || undefined,
         }),
       });
 
-      const data = (await res.json()) as { lrc?: string; error?: string };
-      if (!res.ok || !data.lrc) {
-        throw new Error(data.error || 'Gagal menyinkronkan lirik dengan AI.');
+      const parsedRes = await safeReadJson<{ lrc?: string; error?: string }>(res);
+      if (!parsedRes.ok || !parsedRes.data?.lrc) {
+        throw new Error(
+          formatApiErrorMessage(parsedRes, 'Gagal menyinkronkan lirik dengan AI.')
+        );
       }
 
-      const parsed = parseLrc(data.lrc);
+      const parsed = parseLrc(parsedRes.data.lrc);
       if (parsed.length === 0) {
         throw new Error('Output AI tidak berisi baris lirik LRC yang valid.');
       }

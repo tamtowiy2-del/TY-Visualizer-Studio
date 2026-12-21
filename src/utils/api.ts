@@ -11,3 +11,94 @@ export function getApiUrl(path: string): string {
   const trimmedBase = rawBase.trim().replace(/\/+$/, '');
   return trimmedBase ? `${trimmedBase}${normalizedPath}` : normalizedPath;
 }
+
+export interface SafeJsonResult<T> {
+  ok: boolean;
+  status: number;
+  data: T | null;
+  rawText: string;
+  isHtml: boolean;
+  parseFailed: boolean;
+}
+
+/**
+ * Safely reads a Fetch Response as JSON without throwing "Unexpected end of JSON input"
+ * when a host/proxy (e.g. Netlify SPA fallback, 404/405/502/504) returns an empty or HTML body.
+ */
+export async function safeReadJson<T = Record<string, unknown>>(
+  res: Pick<Response, 'ok' | 'status' | 'text'> & { headers?: Pick<Headers, 'get'> }
+): Promise<SafeJsonResult<T>> {
+  const rawText = await res.text().catch(() => '');
+  const trimmed = rawText.trim();
+  const contentType = res.headers?.get('content-type')?.toLowerCase() ?? '';
+  const isHtml =
+    contentType.includes('text/html') ||
+    trimmed.startsWith('<!doctype') ||
+    trimmed.startsWith('<html');
+
+  if (!trimmed) {
+    return {
+      ok: res.ok,
+      status: res.status,
+      data: null,
+      rawText,
+      isHtml,
+      parseFailed: true,
+    };
+  }
+
+  try {
+    const parsed = JSON.parse(trimmed) as T;
+    return {
+      ok: res.ok,
+      status: res.status,
+      data: parsed,
+      rawText,
+      isHtml: false,
+      parseFailed: false,
+    };
+  } catch {
+    return {
+      ok: res.ok,
+      status: res.status,
+      data: null,
+      rawText,
+      isHtml,
+      parseFailed: true,
+    };
+  }
+}
+
+export function formatApiErrorMessage(
+  result: SafeJsonResult<{ error?: string }>,
+  fallbackMessage: string
+): string {
+  const serverError = result.data?.error;
+  if (typeof serverError === 'string' && serverError.trim()) {
+    return serverError.trim();
+  }
+
+  if (result.status === 413) {
+    return 'Ukuran audio terlalu besar untuk diproses server. Coba gunakan file lebih kecil atau potong durasi lagu.';
+  }
+
+  if (result.status === 502 || result.status === 504) {
+    return 'Server membutuhkan waktu terlalu lama saat memproses audio (timeout). Coba lagi dengan potongan audio yang lebih pendek.';
+  }
+
+  if (result.status === 404 || result.status === 405 || result.isHtml) {
+    return 'Endpoint Transkripsi AI (/api/lyrics/sync) belum aktif di server hosting. Pastikan Netlify Functions sudah ter-deploy dan GEMINI_API_KEY diatur di Environment variables.';
+  }
+
+  if (result.status === 503) {
+    return 'Layanan AI sedang belum siap. Pastikan GEMINI_API_KEY sudah diatur di Environment variables hosting lalu redeploy.';
+  }
+
+  if (result.parseFailed) {
+    return result.status >= 400
+      ? `Permintaan gagal (HTTP ${result.status}) dan server tidak mengirim respons JSON.`
+      : 'Server mengirim respons kosong atau tidak valid. Pastikan endpoint /api/lyrics/sync aktif dan coba lagi.';
+  }
+
+  return fallbackMessage;
+}

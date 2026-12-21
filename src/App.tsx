@@ -28,7 +28,7 @@ import {
   DEFAULT_SETTINGS,
   STUDIO_PRESETS,
 } from './utils/presets';
-import { getApiUrl } from './utils/api';
+import { getApiUrl, safeReadJson } from './utils/api';
 import {
   AUTO_FULLSCREEN_EVENTS,
   FULLSCREEN_CHANGE_EVENTS,
@@ -789,8 +789,10 @@ export default function App() {
         })
           .then(async (res) => {
             if (!res.ok) return null;
-            const json = (await res.json()) as { audioToken?: string };
-            return typeof json.audioToken === 'string' ? json.audioToken : null;
+            const parsed = await safeReadJson<{ audioToken?: string }>(res);
+            return typeof parsed.data?.audioToken === 'string'
+              ? parsed.data.audioToken
+              : null;
           })
           .catch(() => null);
       }
@@ -927,9 +929,9 @@ export default function App() {
                 finishAndAutoDownload(new Blob(recordChunksRef.current, { type: 'video/mp4' }));
                 return;
               }
-              const errJson = (await res.json().catch(() => null)) as { error?: string } | null;
+              const errRes = await safeReadJson<{ error?: string }>(res);
               throw new Error(
-                errJson?.error || 'Gagal mengonversi rekaman ke format MP4.'
+                errRes.data?.error || 'Gagal mengonversi rekaman ke format MP4.'
               );
             }
             const mp4Blob = await res.blob();
